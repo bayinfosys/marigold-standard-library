@@ -17,6 +17,7 @@ operations to agents at `/mcp`.
 | Application | Does |
 |---|---|
 | [models](models/README.md) | lists the host's models, describes them, sends them work and returns the results |
+| [semantic-search](semantic-search/README.md) | keeps collections of texts and finds them by meaning, words and data |
 
 ## What belongs here
 
@@ -32,8 +33,19 @@ pytest
 ```
 
 They run each application's own HTTP API against a stand-in for the
-platform, and need no Marigold, containers or models. They sit outside
-the applications' folders, so they are not part of what is installed.
+platform, and need no Marigold and no models. They sit outside the
+applications' folders, so they are not part of what is installed.
+
+Tests that need Postgres with pgvector are skipped unless
+`TEST_DATABASE_URL` names one. It is for tests alone: its tables are
+dropped.
+
+```sh
+docker run -d --rm --name test-db -e POSTGRES_PASSWORD=test \
+  -p 127.0.0.1:5433:5432 pgvector/pgvector:pg17
+TEST_DATABASE_URL=postgresql://postgres:test@127.0.0.1:5433/postgres pytest
+docker stop test-db
+```
 
 ## Publishing
 

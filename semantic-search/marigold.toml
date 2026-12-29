@@ -1,0 +1,14 @@
+[application]
+name = "semantic-search"
+description = "Keeps collections of texts and finds them by meaning, by words, and by conditions on their data."
+marigold_version = "0.9.0"
+models_yaml = ["models.yaml"]
+database = true
+
+[application.endpoint]
+port = 8080
+tools = ["collections", "fields", "query"]
+
+[execution]
+image = "ghcr.io/bayinfosys/marigold-executor-python-api"
+command = ["uvicorn", "main:app"]

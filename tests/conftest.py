@@ -4,7 +4,8 @@ Every application has a main.py, so a plain import would find one of
 them for all.
 """
 
-import importlib.util
+import importlib
+import sys
 
 from pathlib import Path
 
@@ -14,12 +15,21 @@ ROOT = Path(__file__).parent.parent
 
 
 @pytest.fixture
-def load():
-    def load(application: str):
-        path = ROOT / application / "main.py"
-        spec = importlib.util.spec_from_file_location(f"{application}_main", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
+def load(monkeypatch):
+    """load("models") is the application's main module, or another of its
+    modules when named. Its modules import each other as they do when it
+    runs, and are forgotten when the test ends."""
+    before = set(sys.modules)
 
-    return load
+    def load(application: str, module: str = "main"):
+        folder = str(ROOT / application)
+        if folder not in sys.path:
+            monkeypatch.syspath_prepend(folder)
+        return importlib.import_module(module)
+
+    yield load
+
+    for name in set(sys.modules) - before:
+        path = getattr(sys.modules[name], "__file__", None) or ""
+        if Path(path).parent.parent == ROOT:
+            del sys.modules[name]

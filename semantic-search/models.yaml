@@ -1,0 +1,5 @@
+models:
+  - name: sentence-transformers/all-minilm-l6-v2
+    type: text-embedding
+    provider: huggingface
+    description: The model a collection uses unless it names another.
