@@ -27,18 +27,22 @@ docstrings what a model needs to know to use it.
 
 ## Tests
 
-```sh
-tests/run.sh
-```
+| Script | Tests | `wp` runs it |
+|---|---|---|
+| `tests/python.sh` | the Python, in `tests/python`. Each test fixes the rows that SQL would return | on each patch, and before a publish or a release |
+| `tests/sql.sh` | the SQL, in `tests/sql`, against Postgres | before a merge, a publish or a release |
 
-It needs Docker. The tests and a Postgres run in containers, which are
-removed when the script ends, however it ends. The tests run each
-application's own HTTP API against a stand-in for the platform, and need
-no Marigold and no models.
+Both need Docker and nothing else. They run in containers, which are
+removed when the script ends, however it ends. Both use each
+application's own HTTP API with a stand-in for the platform, and need no
+Marigold and no models. Arguments go to pytest:
+`tests/python.sh -k query`.
 
-`wp` runs them on each patch, and before it merges, publishes or
-releases: see `[hooks]` in `workplans/config.toml`. GitHub runs them on
-every push.
+A change to a `.sql` file is tested by `tests/sql.sh` alone, so run it
+by hand while working on one.
+
+`[hooks]` in `workplans/config.toml` says when `wp` runs each. GitHub
+runs both on every push.
 
 The tests sit outside the applications' folders, so they are not part of
 what is installed.

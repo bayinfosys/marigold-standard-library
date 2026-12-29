@@ -20,7 +20,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: tests/run.sh
+      - run: tests/python.sh
+      - run: tests/sql.sh
 
   registry:
     needs: test

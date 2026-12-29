@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Every test, in containers that are removed however this ends. It needs
-# Docker and nothing else. Arguments go to pytest: tests/run.sh -k query
+# Used by python.sh and sql.sh: runs one service of compose.yaml, in
+# containers that are removed however this ends. It needs Docker and
+# nothing else.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
@@ -30,13 +31,13 @@ trap 'exit 143' TERM
 
 # In the background, since bash answers a signal while it waits and not
 # while a command runs.
-compose "$project" run --rm --no-TTY tests "$@" </dev/null &
+compose "$project" run --rm --no-TTY "$@" </dev/null &
 wait $! && exit
 
 status=$?
 
-# When the tests never ran, the reason is in the database's log.
-if [ "$(compose "$project" ps --all --format '{{.Health}}' database)" != healthy ]; then
+# When the SQL tests never ran, the reason is in the database's log.
+if [ "$1" = sql ] && [ "$(compose "$project" ps --all --format '{{.Health}}' database)" != healthy ]; then
   compose "$project" logs --tail 20 database >&2
 fi
 

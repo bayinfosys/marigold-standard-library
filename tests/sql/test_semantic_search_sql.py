@@ -1,15 +1,14 @@
-"""semantic-search, against Postgres with pgvector and a stand-in for the
-platform's API.
+"""semantic-search with its database: the statements in sql/, against
+Postgres with pgvector, and the embeddings made in the background, whose
+queue is in the tables. A stand-in takes the place of the models.
 
-TEST_DATABASE_URL names a database to use. Its tables are dropped.
+TEST_DATABASE_URL names the database. Its tables are dropped.
 """
 
 import asyncio
 import base64
-import json
 import os
 import time
-import tomllib
 
 import httpx
 import psycopg
@@ -17,57 +16,9 @@ import pytest
 
 from fastapi.testclient import TestClient
 
-from conftest import ROOT
+from standin import CLIP, Platform, picture
 
-DATABASE = os.environ.get("TEST_DATABASE_URL")
-needs_database = pytest.mark.skipif(not DATABASE, reason="TEST_DATABASE_URL is not set")
-
-# Each group is one direction in the stand-in model's vectors, so words
-# in a group mean the same to it.
-MEANINGS = [("contract", "agreement"), ("end", "termination"), ("dog", "hound"), ("invoice", "bill")]
-
-
-CLIP = "openai/clip-vit-base-patch32"
-
-
-def picture(of: str) -> str:
-    """An image, to the stand-in model: it sees the words in the bytes."""
-    return base64.b64encode(f"picture of {of}".encode()).decode()
-
-
-class Platform:
-    """Takes submissions and answers them on the second look. CLIP's
-    vectors are longer than the other models', so that a mix-up fails."""
-
-    def __init__(self):
-        self.outputs = {}
-        self.looked = set()
-        self.refusing = None        # a model that will not answer
-        self.submissions = 0
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        path = request.url.path
-
-        if request.method == "POST":
-            if self.refusing and path.endswith(self.refusing):
-                return httpx.Response(409, json={"message": "did not fit on GPU"})
-
-            self.submissions += 1
-            text = json.loads(request.content)["input"].lower()
-            if "/image-embedding/" in path:
-                text = base64.b64decode(json.loads(request.content)["input"]).decode()
-            vector = [0.01] + [float(any(w in text for w in words)) for words in MEANINGS]
-            vector += [0.0, 0.0] if path.endswith(CLIP) else []
-            output = {"status": "complete", "result": {"embedding": vector}}
-            if "poison" in text:
-                output = {"status": "error", "result": {"error": "cannot embed this"}}
-            self.outputs[f"/outputs/{self.submissions}"] = output
-            return httpx.Response(200, headers={"location": f"/outputs/{self.submissions}"}, json={})
-
-        if path not in self.looked:
-            self.looked.add(path)
-            return httpx.Response(202, json={"status": "queued"})
-        return httpx.Response(200, json=self.outputs[path])
+DATABASE = os.environ["TEST_DATABASE_URL"]
 
 
 @pytest.fixture
@@ -133,52 +84,9 @@ ITEMS = [
 
 
 # ---------------------------------------------------------------------------
-# Conditions
-# ---------------------------------------------------------------------------
-
-@pytest.mark.parametrize("data, path", [
-    ({}, ""),
-    ({"company": "acme"}, '$."company" == "acme"'),
-    ({"year": {"gt": 2021, "lte": 2024}}, '$."year" > 2021 && $."year" <= 2024'),
-    ({"c": {"in": ["a", "b"]}}, '($."c" == "a" || $."c" == "b")'),
-    ({'a" == 1 || $."b': True}, '$."a\\" == 1 || $.\\"b" == true'),
-])
-def test_conditions(load, data, path):
-    assert load("semantic-search", "conditions").jsonpath(data) == path
-
-
-@pytest.mark.parametrize("data", [
-    {"year": {"after": 2021}}, {"year": {}}, {"year": [1]}, {"year": {"in": []}}, {"a": {"gt": {}}},
-])
-def test_conditions_that_make_no_sense(load, data):
-    with pytest.raises(ValueError):
-        load("semantic-search", "conditions").jsonpath(data)
-
-
-# ---------------------------------------------------------------------------
-# What the operations say of themselves
-# ---------------------------------------------------------------------------
-
-def test_every_operation_is_tagged_and_tools_only_read(load, monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", "")
-    paths = load("semantic-search").app.openapi()["paths"]
-    tags = {
-        operation["operationId"]: operation.get("tags")
-        for path in paths.values() for operation in path.values()
-    }
-    assert set(map(tuple, tags.values())) == {("read",), ("write",)}
-
-    manifest = tomllib.loads((ROOT / "semantic-search" / "marigold.toml").read_text())
-    for tool in manifest["application"]["endpoint"]["tools"]:
-        (tag,) = [t for id, t in tags.items() if id.startswith(tool + "_collections")]
-        assert tag == ["read"], tool
-
-
-# ---------------------------------------------------------------------------
 # Collections and items
 # ---------------------------------------------------------------------------
 
-@needs_database
 def test_a_collection_from_start_to_finish(client):
     assert client.post("/collections", json={"name": "c"}).status_code == 201
     assert client.post("/collections", json={"name": "c"}).status_code == 409
@@ -194,7 +102,6 @@ def test_a_collection_from_start_to_finish(client):
     assert client.post("/collections/c/query", json={}).status_code == 404
 
 
-@needs_database
 def test_an_empty_collection(client):
     client.post("/collections", json={"name": "c"})
     assert client.get("/collections/c").json()["items"] == 0
@@ -202,7 +109,6 @@ def test_an_empty_collection(client):
     assert found(client, text="anything") == []
 
 
-@needs_database
 def test_items_one_by_one(client):
     fill(client, *ITEMS)
     settled(client)
@@ -212,7 +118,6 @@ def test_items_one_by_one(client):
     assert client.get("/collections/c/items/d/1").status_code == 404
 
 
-@needs_database
 def test_reading_items_a_page_at_a_time(client):
     names = sorted(f"{i}/{i % 3}" for i in range(7))
     fill(client, *({"id": name, "text": "x"} for name in names))
@@ -229,20 +134,11 @@ def test_reading_items_a_page_at_a_time(client):
     assert client.get("/collections/nope/items").status_code == 404
 
 
-@needs_database
-def test_the_web_page(client):
-    answer = client.get("/")
-    assert answer.headers["content-type"].startswith("text/html")
-    assert "default-src 'none'" in answer.headers["content-security-policy"]
-
-
-@needs_database
 def test_an_item_with_no_id_is_known_by_its_hash(client):
     ids = fill(client, {"text": "same"}, {"text": "same"})
     assert ids[0] == ids[1] and settled(client)["items"] == 1
 
 
-@needs_database
 def test_unchanged_text_is_not_embedded_again(client, platform):
     fill(client, ITEMS[0])
     settled(client)
@@ -258,42 +154,6 @@ def test_unchanged_text_is_not_embedded_again(client, platform):
     assert found(client, text="hound") == ["a"]
 
 
-@needs_database
-def test_one_bad_item_keeps_all_out(client):
-    client.post("/collections", json={
-        "name": "c", "max_characters": 10, "required": {"company": "string", "year": "number"},
-    })
-    answer = client.post("/collections/c/items", json={"items": [
-        {"text": "good", "data": {"company": "acme", "year": 2021}},
-        {"text": "far too long", "data": {"company": "acme", "year": "2021"}},
-        {"text": "bare"},
-    ]})
-    assert answer.status_code == 422
-    refused = answer.json()["detail"]
-    assert [r["item"] for r in refused] == [1, 2]
-    assert "split it" in refused[0]["problems"][0]
-    assert refused[0]["problems"][1] == "data's 'year' is a string, not a number"
-    assert refused[1]["problems"] == ["data has no 'company'", "data has no 'year'"]
-    assert client.get("/collections/c").json()["items"] == 0
-
-
-@needs_database
-@pytest.mark.parametrize("body", [
-    '{"items": [{"text": "a\\u0000b"}]}',
-    '{"items": [{"text": "a", "data": {"k": "\\u0000"}}]}',
-    '{"items": [{"text": "a\\ud800"}]}',
-    '{"items": [{"text": "a", "data": {"k": NaN}}]}',
-    '{"items": []}',
-])
-def test_what_the_database_cannot_store_is_refused(client, body):
-    client.post("/collections", json={"name": "c"})
-    answer = client.post(
-        "/collections/c/items", content=body, headers={"content-type": "application/json"}
-    )
-    assert answer.status_code == 422
-
-
-@needs_database
 def test_an_unknown_language(client):
     answer = client.post("/collections", json={"name": "c", "language": "klingon"})
     assert answer.status_code == 422 and "klingon" in answer.text
@@ -303,7 +163,6 @@ def test_an_unknown_language(client):
 # Embedding in the background
 # ---------------------------------------------------------------------------
 
-@needs_database
 def test_a_text_the_model_cannot_take_is_marked_failed(client):
     fill(client, ITEMS[0], {"id": "x", "text": "poison"})
     assert settled(client)["failed"] == 1
@@ -311,7 +170,6 @@ def test_a_text_the_model_cannot_take_is_marked_failed(client):
     assert (item["status"], item["error"]) == ("failed", "cannot embed this")
 
 
-@needs_database
 def test_a_model_that_is_down_holds_up_its_own_items_alone(client, platform):
     platform.refusing = "acme/broken"
     client.post("/collections", json={"name": "broken", "model": "acme/broken"})
@@ -328,7 +186,6 @@ def test_a_model_that_is_down_holds_up_its_own_items_alone(client, platform):
     assert (stats["ready"], stats["problem"]) == (1, None)
 
 
-@needs_database
 def test_it_carries_on_after_a_restart(start, platform):
     model = "sentence-transformers/all-minilm-l6-v2"
 
@@ -344,7 +201,6 @@ def test_it_carries_on_after_a_restart(start, platform):
         assert (stats["items"], stats["ready"]) == (4, 4)
 
 
-@needs_database
 def test_storing_items_does_not_wait_for_the_model(client, platform):
     platform.refusing = "sentence-transformers/all-minilm-l6-v2"
     client.post("/collections", json={"name": "c"})
@@ -357,7 +213,6 @@ def test_storing_items_does_not_wait_for_the_model(client, platform):
     assert found(client, keywords='"contract 7 77"') == ["7/77"]
 
 
-@needs_database
 def test_another_model_embeds_the_texts_again(client, platform):
     fill(client, *ITEMS)
     settled(client)
@@ -374,7 +229,6 @@ def test_another_model_embeds_the_texts_again(client, platform):
     assert found(client, text="dog", top_k=1) == ["c"]
 
 
-@needs_database
 def test_an_answer_from_the_former_model_is_not_stored(client, load):
     store = load("semantic-search", "store")
     fill(client, ITEMS[0])
@@ -392,7 +246,6 @@ def test_an_answer_from_the_former_model_is_not_stored(client, load):
     assert client.get("/collections/c").json()["dimensions"] == 5
 
 
-@needs_database
 def test_other_changes_to_a_collection(client, platform):
     fill(client, ITEMS[0])
     settled(client)
@@ -427,7 +280,6 @@ def stored_images(client) -> int:
         return connection.execute("SELECT count(image) FROM items").fetchone()[0]
 
 
-@needs_database
 def test_images_from_start_to_finish(client):
     fill(client, *PICTURES, image_model=CLIP)
     stats = settled(client)
@@ -444,14 +296,12 @@ def test_images_from_start_to_finish(client):
     assert len(item["image_hash"]) == 64 and item["text"] == ""
 
 
-@needs_database
 def test_an_image_with_no_id_is_known_by_its_hash(client):
     ids = fill(client, {"image": picture("x"), "text": "one"}, image_model=CLIP)
     same = {"image": "data:image/png;base64," + picture("x"), "text": "two"}
     assert client.post("/collections/c/items", json={"items": [same]}).json()["ids"] == ids
 
 
-@needs_database
 def test_updating_an_item_with_an_image(client, platform):
     fill(client, PICTURES[1], image_model=CLIP)
     settled(client)
@@ -477,7 +327,6 @@ def test_updating_an_item_with_an_image(client, platform):
     assert found(client, image=picture("a dog")) == ["bill"]
 
 
-@needs_database
 def test_an_image_waits_through_a_restart(start, platform):
     with start() as client:
         platform.refusing = CLIP
@@ -494,7 +343,6 @@ def test_an_image_waits_through_a_restart(start, platform):
         assert stored_images(client) == 0
 
 
-@needs_database
 @pytest.mark.parametrize("item", [
     {"id": "x", "image": base64.b64encode(b"poison").decode()},
     {"id": "x", "image": picture("a dog"), "text": "poison"},
@@ -505,22 +353,6 @@ def test_an_image_is_dropped_when_its_item_fails(client, item):
     assert stored_images(client) == 0
 
 
-@needs_database
-def test_a_collection_without_an_image_model_takes_no_images(client):
-    client.post("/collections", json={"name": "c"})
-    answer = client.post("/collections/c/items", json={"items": [PICTURES[0]]})
-    assert answer.status_code == 422 and "image_model" in answer.text
-    assert client.post("/collections/c/query", json={"image": picture("x")}).status_code == 422
-
-
-@needs_database
-@pytest.mark.parametrize("item", [{}, {"image": "not base64!"}, {"image": ""}, {"id": "x", "data": {}}])
-def test_an_item_needs_something_to_embed(client, item):
-    client.post("/collections", json={"name": "c", "image_model": CLIP})
-    assert client.post("/collections/c/items", json={"items": [item]}).status_code == 422
-
-
-@needs_database
 def test_a_database_from_the_first_version_is_brought_up_to_date(start):
     with psycopg.connect(DATABASE) as connection:
         connection.execute("""
@@ -552,7 +384,6 @@ def test_a_database_from_the_first_version_is_brought_up_to_date(start):
 # Query
 # ---------------------------------------------------------------------------
 
-@needs_database
 def test_by_meaning(client):
     fill(client, *ITEMS)
     settled(client)
@@ -563,7 +394,6 @@ def test_by_meaning(client):
     assert [i["distance"] for i in items] == sorted(i["distance"] for i in items)
 
 
-@needs_database
 def test_by_words(client):
     fill(client, *ITEMS)
     assert found(client, keywords="contracts") == ["a"]
@@ -573,7 +403,6 @@ def test_by_words(client):
     assert found(client, keywords="agreement -termination") == []
 
 
-@needs_database
 @pytest.mark.parametrize("data, ids", [
     ({"company": "acme"}, ["a", "b"]),
     ({"year": {"gt": 2021}}, ["b", "c"]),
@@ -591,7 +420,6 @@ def test_by_data(client, data, ids):
     assert found(client, data=data) == ids
 
 
-@needs_database
 def test_conditions_hold_for_every_kind_of_search(client):
     fill(client, *ITEMS)
     settled(client)
@@ -601,22 +429,6 @@ def test_conditions_hold_for_every_kind_of_search(client):
     assert found(client, text="agreement", keywords="contract or agreement", data=old) == ["a"]
 
 
-@needs_database
-def test_an_item_high_in_both_lists_comes_first(client):
-    fill(client, *ITEMS)
-    settled(client)
-    assert found(client, text="agreement", keywords="termination")[0] == "b"
-    assert len(found(client, text="agreement", keywords="termination", top_k=2)) == 2
-
-
-@needs_database
-def test_a_bad_condition_says_what_there_is(client):
-    client.post("/collections", json={"name": "c"})
-    answer = client.post("/collections/c/query", json={"data": {"year": {"after": 1}}})
-    assert answer.status_code == 422 and "gte" in answer.json()["detail"]
-
-
-@needs_database
 def test_fields(client):
     fill(client, *ITEMS, {"id": "e", "text": "odd", "data": {"year": "2023"}})
     rows = {(f["name"], f["type"]): f for f in client.get("/collections/c/fields").json()}
