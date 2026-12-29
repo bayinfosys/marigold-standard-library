@@ -108,7 +108,7 @@ class Indexer:
 
         async with await store.connect() as connection:
             await store.run(
-                connection, "embedding_set", embedding=embedding, error=error,
+                connection, "item_update_embedding", embedding=embedding, error=error,
                 collection=item["collection"], id=item["id"], content_hash=item["content_hash"],
             )
 
@@ -119,7 +119,7 @@ class Indexer:
 
         async with await store.connect() as connection:
             items = await store.run(
-                connection, "waiting", limit=BATCH, resting=json.dumps(resting)
+                connection, "items_read_waiting", limit=BATCH, resting=json.dumps(resting)
             )
 
         await asyncio.gather(*map(self._one, items))

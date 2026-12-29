@@ -17,7 +17,7 @@ operations to agents at `/mcp`.
 | Application | Does |
 |---|---|
 | [models](models/README.md) | lists the host's models, describes them, sends them work and returns the results |
-| [semantic-search](semantic-search/README.md) | keeps collections of texts and finds them by meaning, words and data |
+| [semantic-search](semantic-search/README.md) | a database of texts, queried by meaning, words and data |
 
 ## What belongs here
 

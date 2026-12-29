@@ -1,5 +1,8 @@
-"""semantic-search: collections of texts, found by meaning, by words and
+"""semantic-search: a database of texts, searched by meaning, by words and
 by conditions on their data.
+
+Its records are items, and items are kept in collections. An operation is
+named for what it does to them: create, read, update, delete or query.
 
     main.py         the HTTP API
     store.py        runs the statements in sql/
@@ -38,6 +41,11 @@ RANK_CONSTANT = 60
 
 # Items taken from each list before they are merged, for each one asked for.
 MERGE_DEPTH = 5
+
+# Whether an operation leaves the database as it was. The tags are in the
+# OpenAPI document, for whoever decides what a caller may do.
+READ = ["read"]
+WRITE = ["write"]
 
 FieldType = Literal["string", "number", "boolean"]
 
@@ -129,7 +137,7 @@ class Items(BaseModel):
     items: list[Item] = Field(min_length=1, max_length=1000)
 
 
-class Added(BaseModel):
+class Created(BaseModel):
     ids: list[str]
 
 
@@ -143,7 +151,7 @@ class Query(BaseModel):
         default={},
         description=(
             'Conditions that every result meets, such as {"company": "acme", "year": {"gt": 2021}}. '
-            "Comparisons: gt, gte, lt, lte, ne, in. The fields operation lists what there is."
+            "Comparisons: gt, gte, lt, lte, ne, in. read_fields lists what there is."
         ),
     )
     top_k: int = Field(10, ge=1, le=1000, description="The most items to return.")
@@ -167,7 +175,7 @@ class Matches(BaseModel):
 # ---------------------------------------------------------------------------
 
 async def find(connection, collection: str) -> dict:
-    rows = await store.run(connection, "collection_get", name=collection)
+    rows = await store.run(connection, "collection_read", name=collection)
 
     if not rows:
         raise HTTPException(404, f"no collection '{collection}'")
@@ -175,15 +183,15 @@ async def find(connection, collection: str) -> dict:
     return rows[0]
 
 
-@app.post("/collections", status_code=201)
+@app.post("/collections", status_code=201, tags=WRITE)
 async def create_collection(collection: Collection) -> Collection:
-    """Make a collection."""
+    """Create a collection."""
     collection.model = collection.model.lower()
 
     async with await store.connect() as connection:
         try:
             made = await store.run(
-                connection, "collection_add",
+                connection, "collection_create",
                 **collection.model_dump(exclude={"required"}),
                 required=json.dumps(collection.required),
             )
@@ -196,40 +204,40 @@ async def create_collection(collection: Collection) -> Collection:
     return collection
 
 
-@app.get("/collections")
-async def collections() -> list[Collection]:
-    """List the collections of texts that can be searched."""
+@app.get("/collections", tags=READ)
+async def read_collections() -> list[Collection]:
+    """Read the list of collections that can be queried."""
     async with await store.connect() as connection:
-        return await store.run(connection, "collection_list")
+        return await store.run(connection, "collections_read")
 
 
-@app.get("/collections/{collection}")
-async def stats(collection: str) -> CollectionStats:
-    """One collection: how many items it holds, how many are ready to be
-    found by meaning, and the space they take."""
+@app.get("/collections/{collection}", tags=READ)
+async def read_collection(collection: str) -> CollectionStats:
+    """Read one collection's statistics: how many items it holds, how many
+    are ready to be found by meaning, and the space they take."""
     async with await store.connect() as connection:
         found = await find(connection, collection)
-        (numbers,) = await store.run(connection, "collection_stats", collection=collection)
+        (numbers,) = await store.run(connection, "collection_read_stats", collection=collection)
 
     problem = app.state.indexer.problem(found["model"]) if numbers["waiting"] else None
     return CollectionStats(**found, **numbers, problem=problem)
 
 
-@app.get("/collections/{collection}/fields")
-async def fields(collection: str, commonest: int = 10) -> list[FieldSummary]:
-    """The fields in a collection's data, which queries can put conditions
-    on: their types, how many items have them, their range and their
-    commonest values. Read this before giving a query conditions."""
+@app.get("/collections/{collection}/fields", tags=READ)
+async def read_fields(collection: str, commonest: int = 10) -> list[FieldSummary]:
+    """Read the fields in a collection's data, which a query can put
+    conditions on: their types, how many items have them, their range and their
+    commonest values. Use this before giving a query conditions."""
     async with await store.connect() as connection:
         await find(connection, collection)
-        rows = await store.run(connection, "fields", collection=collection, commonest=max(commonest, 0))
+        rows = await store.run(connection, "fields_read", collection=collection, commonest=max(commonest, 0))
 
     return [FieldSummary(**{**row, "commonest": row["commonest"] or []}) for row in rows]
 
 
-@app.delete("/collections/{collection}", status_code=204)
+@app.delete("/collections/{collection}", status_code=204, tags=WRITE)
 async def delete_collection(collection: str) -> None:
-    """Delete a collection and everything in it."""
+    """Delete a collection and all its items."""
     async with await store.connect() as connection:
         if not await store.run(connection, "collection_delete", name=collection):
             raise HTTPException(404, f"no collection '{collection}'")
@@ -266,11 +274,11 @@ def problems(item: Item, collection: dict) -> list[str]:
     return found
 
 
-@app.post("/collections/{collection}/items", status_code=202)
-async def add_items(collection: str, body: Items) -> Added:
-    """Add items, or replace those with the same ids. All are added or
-    none. They are found by words and data at once, and by meaning when
-    their embeddings are ready."""
+@app.post("/collections/{collection}/items", status_code=202, tags=WRITE)
+async def create_items(collection: str, body: Items) -> Created:
+    """Create items, and update those whose ids are there already. All are
+    stored or none. They are found by words and data at once, and by
+    meaning when their embeddings are ready."""
     ids = []
 
     async with await store.connect() as connection:
@@ -288,19 +296,19 @@ async def add_items(collection: str, body: Items) -> Added:
             content_hash = hashlib.sha256(item.text.encode()).hexdigest()
             ids.append(item.id or content_hash)
             await store.run(
-                connection, "item_put", collection=collection, id=ids[-1], text=item.text,
+                connection, "item_create", collection=collection, id=ids[-1], text=item.text,
                 data=json.dumps(item.data), content_hash=content_hash, language=found["language"],
             )
 
     app.state.indexer.wake()
-    return Added(ids=ids)
+    return Created(ids=ids)
 
 
-@app.get("/collections/{collection}/items/{id:path}")
-async def get_item(collection: str, id: str) -> dict:
-    """One item, with its content hash and whether it is ready."""
+@app.get("/collections/{collection}/items/{id:path}", tags=READ)
+async def read_item(collection: str, id: str) -> dict:
+    """Read one item, with its content hash and whether it is ready."""
     async with await store.connect() as connection:
-        rows = await store.run(connection, "item_get", collection=collection, id=id)
+        rows = await store.run(connection, "item_read", collection=collection, id=id)
 
     if not rows:
         raise HTTPException(404, f"no item '{id}' in '{collection}'")
@@ -308,7 +316,7 @@ async def get_item(collection: str, id: str) -> dict:
     return rows[0]
 
 
-@app.delete("/collections/{collection}/items/{id:path}", status_code=204)
+@app.delete("/collections/{collection}/items/{id:path}", status_code=204, tags=WRITE)
 async def delete_item(collection: str, id: str) -> None:
     """Delete one item."""
     async with await store.connect() as connection:
@@ -346,12 +354,12 @@ async def query_embedding(model: str, text: str) -> str:
         raise HTTPException(422, str(e)) from None
 
 
-@app.post("/collections/{collection}/query")
+@app.post("/collections/{collection}/query", tags=READ)
 async def query(collection: str, body: Query) -> Matches:
-    """Search a collection, best matches first. text finds items with a
+    """Query a collection, best matches first. text finds items with a
     similar meaning, and keywords those that contain the words; give both
     to have the two merged. data limits the results to items that meet its
-    conditions, and on its own lists them."""
+    conditions, and on its own reads them."""
     try:
         conditions = jsonpath(body.data)
     except ValueError as e:
@@ -372,12 +380,12 @@ async def query(collection: str, body: Query) -> Matches:
 
     async with await store.connect() as connection:
         if embedding:
-            lists.append(await store.run(connection, "by_meaning", embedding=embedding, **limits))
+            lists.append(await store.run(connection, "query_meaning", embedding=embedding, **limits))
         if body.keywords:
             lists.append(await store.run(
-                connection, "by_words", keywords=body.keywords, language=found["language"], **limits
+                connection, "query_words", keywords=body.keywords, language=found["language"], **limits
             ))
         if not lists:
-            lists.append(await store.run(connection, "by_data", **limits))
+            lists.append(await store.run(connection, "query_data", **limits))
 
     return Matches(items=merge(lists, body.top_k) if both else lists[0])

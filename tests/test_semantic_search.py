@@ -7,12 +7,15 @@ TEST_DATABASE_URL names a database to use. Its tables are dropped.
 import json
 import os
 import time
+import tomllib
 
 import httpx
 import psycopg
 import pytest
 
 from fastapi.testclient import TestClient
+
+from conftest import ROOT
 
 DATABASE = os.environ.get("TEST_DATABASE_URL")
 needs_database = pytest.mark.skipif(not DATABASE, reason="TEST_DATABASE_URL is not set")
@@ -136,6 +139,25 @@ def test_conditions(load, data, path):
 def test_conditions_that_make_no_sense(load, data):
     with pytest.raises(ValueError):
         load("semantic-search", "conditions").jsonpath(data)
+
+
+# ---------------------------------------------------------------------------
+# What the operations say of themselves
+# ---------------------------------------------------------------------------
+
+def test_every_operation_is_tagged_and_tools_only_read(load, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "")
+    paths = load("semantic-search").app.openapi()["paths"]
+    tags = {
+        operation["operationId"]: operation.get("tags")
+        for path in paths.values() for operation in path.values()
+    }
+    assert set(map(tuple, tags.values())) == {("read",), ("write",)}
+
+    manifest = tomllib.loads((ROOT / "semantic-search" / "marigold.toml").read_text())
+    for tool in manifest["application"]["endpoint"]["tools"]:
+        (tag,) = [t for id, t in tags.items() if id.startswith(tool + "_collections")]
+        assert tag == ["read"], tool
 
 
 # ---------------------------------------------------------------------------

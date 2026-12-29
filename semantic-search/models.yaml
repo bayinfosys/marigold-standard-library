@@ -1,5 +1,27 @@
-models:
-  - name: sentence-transformers/all-minilm-l6-v2
-    type: text-embedding
+_templates:
+  huggingface: &huggingface
     provider: huggingface
-    description: The model a collection uses unless it names another.
+
+models:
+  # Text. A collection names one of these as its model.
+  - <<: *huggingface
+    name: sentence-transformers/all-minilm-l6-v2
+    type: text-embedding
+    description: English, small and fast. The model a collection uses unless it names another.
+
+  - <<: *huggingface
+    name: baai/bge-m3
+    type: text-embedding
+    description: Over 100 languages and long texts, at about 25 times the size.
+
+  # Images and text in one vector space, so that a text can find an image.
+  # One set of weights under two types. Collections take no images yet.
+  - <<: *huggingface
+    name: openai/clip-vit-base-patch32
+    type: image-embedding
+    description: The image side of CLIP.
+
+  - <<: *huggingface
+    name: openai/clip-vit-base-patch32
+    type: text-embedding
+    description: The text side of CLIP, for finding images. Reads the first 77 tokens.

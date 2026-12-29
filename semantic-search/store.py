@@ -3,7 +3,7 @@
 The files use psql's own form for a value, :'name', so a statement can
 be tried as it is:
 
-    psql "$DATABASE_URL" -v collection=contracts -f sql/collection_stats.sql
+    psql "$DATABASE_URL" -v collection=contracts -f sql/collection_read_stats.sql
 
 Every value is sent as text, apart from the statement, and cast there.
 """
