@@ -153,11 +153,22 @@ Give any of these, together or alone:
 | `text` | items with a similar meaning, in their texts and their images |
 | `image` | items with a similar image; in base64 |
 | `keywords` | items containing every word, in any form: `contract` finds `contracts`. `"a phrase"`, `or` and `-word` work |
+| `keywords_ranking` | how the `keywords` results are ordered: `postgres`, the default, or `bm25` |
 | `data` | items that meet every condition |
 | `top_k` | the most items to return: 10, or up to 1000 |
 
 With more than one of `text`, `image` and `keywords`, the results are
 merged, and items high in several come first.
+
+Both rankings find the same items, and differ in their order:
+
+| `keywords_ranking` | Puts first | 100,000 items, rare words | 100,000 items, words found in most |
+|---|---|---|---|
+| `postgres` | items with the words often and close together | about 1 ms | 0.1 to 0.4 s |
+| `bm25` | items with the rarer words, and shorter texts | about 0.1 s | 1 to 3 s |
+
+BM25 shows its difference when an item need not have every word:
+`"keywords": "notice or termination or indemnity", "keywords_ranking": "bm25"`.
 
 | Condition | Met by |
 |---|---|

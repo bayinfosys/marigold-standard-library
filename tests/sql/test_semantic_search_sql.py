@@ -403,6 +403,42 @@ def test_by_words(client):
     assert found(client, keywords="agreement -termination") == []
 
 
+def test_bm25_ranks_what_the_words_find(client):
+    texts = {
+        "long": "termination " + "of the agreement between both parties " * 5,
+        "short": "termination of the agreement",
+        "rare": "indemnity between both parties of the agreement",
+        "often": "agreement agreement agreement",
+        "other": "a dog",
+    }
+    fill(client, *({"id": id, "text": text} for id, text in texts.items()))
+    words = "agreement or termination or indemnity"
+    ranked = found(client, keywords=words, keywords_ranking="bm25")
+
+    # Three items have "agreement" alone or nearly so: a word that one item
+    # has outweighs it, however often it comes.
+    assert ranked[:2] == ["rare", "short"] and ranked[-1] == "often"
+    assert sorted(ranked) == sorted(found(client, keywords=words))
+
+
+@pytest.mark.parametrize("keywords", [
+    "contracts", "42-7", "contract hound", "contract or hound", "agreement -termination", "-hound",
+    '"contract with"', "the", "'", '"', "O'Brien", "a\\b", "c:\\dir",
+])
+def test_both_rankings_find_the_same(client, keywords):
+    fill(client, *ITEMS, {"id": "q", "text": "Mr O'Brien keeps a\\b in c:\\dir"})
+    ranked = found(client, keywords=keywords, keywords_ranking="bm25")
+    assert sorted(ranked) == sorted(found(client, keywords=keywords))
+
+
+def test_bm25_with_conditions_and_with_another_part(client):
+    fill(client, *ITEMS)
+    settled(client)
+    old = {"year": {"lt": 2021}}
+    assert found(client, keywords="contract or agreement", keywords_ranking="bm25", data=old) == ["a"]
+    assert found(client, text="agreement", keywords="termination", keywords_ranking="bm25")[0] == "b"
+
+
 @pytest.mark.parametrize("data, ids", [
     ({"company": "acme"}, ["a", "b"]),
     ({"year": {"gt": 2021}}, ["b", "c"]),

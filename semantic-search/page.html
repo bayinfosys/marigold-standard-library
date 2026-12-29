@@ -78,6 +78,9 @@
       </label>
       <div class="row">
         <label>Results <input name="top_k" type="number" min="1" max="1000" value="10"></label>
+        <label>Keyword ranking
+          <select name="keywords_ranking"><option value="postgres">Postgres</option><option value="bm25">BM25</option></select>
+        </label>
         <button class="main">Search</button>
         <button type="button" id="clear">Clear</button>
       </div>
@@ -262,7 +265,10 @@ async function search() {
     return say($("message"), error.message, "error");
   }
   if (form.text.value.trim()) query.text = form.text.value;
-  if (form.keywords.value.trim()) query.keywords = form.keywords.value;
+  if (form.keywords.value.trim()) {
+    query.keywords = form.keywords.value;
+    query.keywords_ranking = form.keywords_ranking.value;
+  }
   if (!query.text && !query.keywords && !Object.keys(query.data).length) {
     starts = [""];
     return run(showPage);

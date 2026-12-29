@@ -356,6 +356,7 @@ def test_a_model_that_will_not_answer_rests(client, database, platform):
     ({}, ["query_data"]),
     ({"data": {"year": 1}}, ["query_data"]),
     ({"keywords": "x"}, ["query_words"]),
+    ({"keywords": "x", "keywords_ranking": "bm25"}, ["query_words_bm25"]),
     ({"text": "x"}, ["query_text", "query_image"]),
     ({"image": picture("x")}, ["query_image"]),
     ({"text": "x", "image": picture("x"), "keywords": "x"},
@@ -400,6 +401,10 @@ def test_an_item_with_a_text_and_an_image_counts_its_better_place(client, databa
 def test_a_bad_condition_says_what_there_is(client, database):
     answer = query(client, data={"year": {"after": 1}})
     assert answer.status_code == 422 and "gte" in answer.json()["detail"]
+
+
+def test_an_unknown_ranking(client, database):
+    assert query(client, keywords="x", keywords_ranking="tfidf").status_code == 422
 
 
 def test_a_query_whose_model_will_not_answer(client, database, platform):

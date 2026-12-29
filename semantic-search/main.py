@@ -221,6 +221,15 @@ class Query(BaseModel):
     )
     top_k: int = Field(10, ge=1, le=1000, description="The most items to return.")
 
+    keywords_ranking: Literal["postgres", "bm25"] = Field(
+        "postgres",
+        description=(
+            "The order of what keywords finds, never what it finds. postgres is quick and puts "
+            "items first that have the words often and close together. bm25 counts rare words for "
+            "more and long texts for less, and is slower."
+        ),
+    )
+
     _storable = field_validator("text", "keywords", "data")(storable)
     _image = field_validator("image")(base64_image)
 
@@ -493,6 +502,10 @@ def merge(parts: dict[str, list[list[dict]]], top_k: int) -> list[dict]:
     return [rows[id] for id in sorted(rows, key=lambda id: (-scores[id], id))[:top_k]]
 
 
+# keywords_ranking -> the statement for it.
+WORD_SEARCHES = {"postgres": "query_words", "bm25": "query_words_bm25"}
+
+
 async def query_embedding(type: str, model: str, input: str) -> str:
     try:
         return await asyncio.wait_for(
@@ -544,7 +557,7 @@ async def query(collection: str, body: Query) -> Matches:
 
     if body.keywords:
         words = {"keywords": body.keywords, "language": found["language"]}
-        searches.append(("keywords", "query_words", words))
+        searches.append(("keywords", WORD_SEARCHES[body.keywords_ranking], words))
 
     if not searches:
         searches.append(("data", "query_data", {}))
