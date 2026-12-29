@@ -1,0 +1,7 @@
+[registry]
+title = "Marigold standard library"
+description = "Building blocks for Marigold applications: each serves a small HTTP API to other applications, and tools to agents."
+
+[registry.urls]
+repository = "https://github.com/bayinfosys/marigold-standard-library"
+documentation = "https://marigold.run/docs/"

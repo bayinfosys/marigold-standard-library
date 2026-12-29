@@ -2,7 +2,7 @@
 # (workplan's REFERENCE.md, Configuration); API keys come from the
 # environment only.
 
-parent = "main"      # the branch workplans start from and merge into
+parent = "master"      # the branch workplans start from and merge into
 remote = "origin"      # the remote publish pushes to
 card = true            # merge writes workplans/board.svg, the board as a picture
 

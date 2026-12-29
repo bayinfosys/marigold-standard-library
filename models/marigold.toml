@@ -1,0 +1,12 @@
+[application]
+name = "models"
+description = "The AI models on this host: find one, see what it takes, send it work and collect the result."
+marigold_version = "0.9.0"
+models_yaml = []
+
+[application.endpoint]
+port = 8080
+
+[execution]
+image = "ghcr.io/bayinfosys/marigold-executor-python-api"
+command = ["uvicorn", "main:app"]

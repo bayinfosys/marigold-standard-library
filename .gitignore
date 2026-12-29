@@ -1,2 +1,5 @@
 workplans/*/*/output.patch
 workplans/*/*/COMMIT_MSG
+dist/
+__pycache__/
+.pytest_cache/
