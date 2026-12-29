@@ -105,8 +105,10 @@
 const PAGE = 25;
 const $ = id => document.getElementById(id);
 
-// The page is served at the root of the API, with or without a slash.
-const base = location.pathname.replace(/\/?$/, "/");
+// The API is under api/ on a platform, and at the root when the
+// application runs by itself.
+const application = location.pathname.match(/^\/apps\/[^/]+/);
+const base = application ? application[0] + "/api/" : "/";
 
 let starts = [""];          // the `after` of each page so far; the last is on show
 let turn = 0;               // to drop answers that arrive after a newer request

@@ -25,11 +25,12 @@ tools, all read: `read_collections`, `read_fields` and `query`.
 
 ## Web page
 
-`http://localhost:8000/apps/semantic-search/api/` shows a collection's
+`http://localhost:8000/apps/semantic-search/` shows a collection's
 statistics, its items a page at a time, and the fields in their data,
 and runs queries. It uses the operations above, reads only, and loads
 nothing from other sites. Select a value under **Fields in the data** to
-add it to the conditions.
+add it to the conditions. On marigold 0.9.0 the page is at
+`/apps/semantic-search/api/`.
 
 ## Example
 
