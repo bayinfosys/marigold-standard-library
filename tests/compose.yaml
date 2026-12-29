@@ -1,0 +1,36 @@
+# The tests in one container and their database in another. tests/run.sh
+# starts both and removes both. Each also ends by itself after 15 minutes,
+# in case run.sh was killed outright and nothing is left to stop them.
+
+services:
+  database:
+    image: pgvector/pgvector:pg17
+    entrypoint: ["timeout", "900", "docker-entrypoint.sh"]
+    command: ["postgres"]
+    environment:
+      POSTGRES_PASSWORD: test
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      # Over TCP: the server that sets the database up answers on the
+      # socket alone, and is stopped when it is done.
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+  tests:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM python:3.12-slim
+        COPY requirements.txt /
+        RUN pip install --no-cache-dir -r /requirements.txt
+        WORKDIR /library
+        ENV PYTHONDONTWRITEBYTECODE=1
+        ENTRYPOINT ["timeout", "900", "python", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      TEST_DATABASE_URL: postgresql://postgres:test@database:5432/postgres
+    volumes: ["..:/library:ro"]

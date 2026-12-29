@@ -14,8 +14,9 @@ models:
     type: text-embedding
     description: Over 100 languages and long texts, at about 25 times the size.
 
-  # Images and text in one vector space, so that a text can find an image.
-  # One set of weights under two types. Collections take no images yet.
+  # Images. A collection names it as its image_model. It puts images and
+  # texts in one vector space, so that a text can find an image: one set
+  # of weights, under two types.
   - <<: *huggingface
     name: openai/clip-vit-base-patch32
     type: image-embedding
@@ -25,3 +26,16 @@ models:
     name: openai/clip-vit-base-patch32
     type: text-embedding
     description: The text side of CLIP, for finding images. Reads the first 77 tokens.
+
+  # Sounds, in the manner of CLIP. Marigold has no audio-embedding type
+  # yet, and a type it does not know stops this file from loading.
+  #
+  # - <<: *huggingface
+  #   name: laion/clap-htsat-unfused
+  #   type: audio-embedding
+  #   description: The audio side of CLAP.
+  #
+  # - <<: *huggingface
+  #   name: laion/clap-htsat-unfused
+  #   type: text-embedding
+  #   description: The text side of CLAP, for finding sounds.

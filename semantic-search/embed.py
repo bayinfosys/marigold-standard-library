@@ -1,4 +1,4 @@
-"""Embeddings, from the platform's text-embedding models."""
+"""Embeddings, from the platform's models."""
 
 import asyncio
 import json
@@ -17,7 +17,8 @@ APPLICATION_ID = os.environ.get("MARIGOLD_APPLICATION_ID", "semantic-search")
 
 POLL_INTERVAL = 0.2
 
-# Items sent to the platform together. It queues them for the one model.
+# Texts and images sent to the platform together. It queues them for the
+# model.
 BATCH = 32
 
 # Seconds between looks for waiting items, and before asking again for a
@@ -33,19 +34,20 @@ class Unavailable(Exception):
 
 
 class Refused(Exception):
-    """The model cannot embed this text."""
+    """The model cannot embed this."""
 
 
 def client() -> httpx.AsyncClient:
     return httpx.AsyncClient(base_url=PLATFORM, timeout=10)
 
 
-async def embed(platform: httpx.AsyncClient, model: str, text: str) -> str:
-    """The text's vector, written as Postgres reads it."""
+async def embed(platform: httpx.AsyncClient, type: str, model: str, input: str) -> str:
+    """The vector of a text, or of an image in base64, written as Postgres
+    reads it. type is the platform's: text-embedding or image-embedding."""
     try:
         answer = await platform.post(
-            f"/models/text-embedding/{quote(model)}",
-            json={"input": text, "application_id": APPLICATION_ID},
+            f"/models/{type}/{quote(model)}",
+            json={"input": input, "application_id": APPLICATION_ID},
         )
 
         if answer.status_code != 200:
@@ -73,57 +75,60 @@ async def embed(platform: httpx.AsyncClient, model: str, text: str) -> str:
 
 
 class Indexer:
-    """Embeds waiting items in the background.
+    """Makes the embeddings that items wait for, in the background.
 
-    The items without an embedding are its queue, so it carries on where
-    it was when the application starts again. A model that will not
-    answer is left to rest, and the others go on.
+    The items are its queue, so it carries on where it was when the
+    application starts again. A model that will not answer is left to
+    rest, and the others go on.
     """
 
     def __init__(self, platform: httpx.AsyncClient):
         self.platform = platform
-        self.resting: dict[str, tuple[float, str]] = {}     # model -> (until, why)
+        self.resting: dict[str, tuple[float, str]] = {}     # "type model" -> (until, why)
         self._new = asyncio.Event()
 
     def wake(self) -> None:
         self._new.set()
 
-    def problem(self, model: str) -> str | None:
-        """Why this model's items are not being embedded, if they are not."""
-        return self.resting[model][1] if model in self.resting else None
+    def problem(self, type: str, model: str) -> str | None:
+        """Why this model is making no embeddings, if it is not."""
+        return self.resting.get(f"{type} {model}", (0, None))[1]
 
-    async def _one(self, item: dict) -> None:
+    async def _one(self, work: dict) -> None:
+        type, model = work["type"], work["model"]
         embedding = error = ""
 
         try:
-            embedding = await embed(self.platform, item["model"], item["text"])
+            embedding = await embed(self.platform, type, model, work["input"])
         except Refused as e:
             error = str(e)
         except Unavailable as e:
-            self.resting[item["model"]] = (time.monotonic() + RETRY, str(e))
+            self.resting[f"{type} {model}"] = (time.monotonic() + RETRY, str(e))
             logger.warning("no embeddings for %d s: %s", RETRY, e)
             return
 
-        self.resting.pop(item["model"], None)
+        self.resting.pop(f"{type} {model}", None)
 
         async with await store.connect() as connection:
             await store.run(
-                connection, "item_update_embedding", embedding=embedding, error=error,
-                collection=item["collection"], id=item["id"], content_hash=item["content_hash"],
+                connection,
+                "embedding_create_text" if type == "text-embedding" else "embedding_create_image",
+                embedding=embedding, error=error, model=model,
+                collection=work["collection"], id=work["id"], hash=work["hash"],
             )
 
     async def round(self) -> int:
-        """Embed one batch; how many items it held."""
+        """Make one batch of embeddings; how many it held."""
         now = time.monotonic()
-        resting = [model for model, (until, _) in self.resting.items() if until > now]
+        resting = [name for name, (until, _) in self.resting.items() if until > now]
 
         async with await store.connect() as connection:
-            items = await store.run(
-                connection, "items_read_waiting", limit=BATCH, resting=json.dumps(resting)
+            batch = await store.run(
+                connection, "embeddings_read_waiting", limit=BATCH, resting=json.dumps(resting)
             )
 
-        await asyncio.gather(*map(self._one, items))
-        return len(items)
+        await asyncio.gather(*map(self._one, batch))
+        return len(batch)
 
     async def run(self) -> None:
         while True:

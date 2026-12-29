@@ -4,6 +4,8 @@ platform's API.
 TEST_DATABASE_URL names a database to use. Its tables are dropped.
 """
 
+import asyncio
+import base64
 import json
 import os
 import time
@@ -25,8 +27,17 @@ needs_database = pytest.mark.skipif(not DATABASE, reason="TEST_DATABASE_URL is n
 MEANINGS = [("contract", "agreement"), ("end", "termination"), ("dog", "hound"), ("invoice", "bill")]
 
 
+CLIP = "openai/clip-vit-base-patch32"
+
+
+def picture(of: str) -> str:
+    """An image, to the stand-in model: it sees the words in the bytes."""
+    return base64.b64encode(f"picture of {of}".encode()).decode()
+
+
 class Platform:
-    """Takes submissions and answers them on the second look."""
+    """Takes submissions and answers them on the second look. CLIP's
+    vectors are longer than the other models', so that a mix-up fails."""
 
     def __init__(self):
         self.outputs = {}
@@ -43,7 +54,10 @@ class Platform:
 
             self.submissions += 1
             text = json.loads(request.content)["input"].lower()
+            if "/image-embedding/" in path:
+                text = base64.b64decode(json.loads(request.content)["input"]).decode()
             vector = [0.01] + [float(any(w in text for w in words)) for words in MEANINGS]
+            vector += [0.0, 0.0] if path.endswith(CLIP) else []
             output = {"status": "complete", "result": {"embedding": vector}}
             if "poison" in text:
                 output = {"status": "error", "result": {"error": "cannot embed this"}}
@@ -304,6 +318,210 @@ def test_it_carries_on_after_a_restart(start, platform):
     with start() as client:
         stats = settled(client)
         assert (stats["items"], stats["ready"]) == (4, 4)
+
+
+@needs_database
+def test_storing_items_does_not_wait_for_the_model(client, platform):
+    platform.refusing = "sentence-transformers/all-minilm-l6-v2"
+    client.post("/collections", json={"name": "c"})
+
+    for batch in range(10):
+        items = [{"id": f"{batch}/{i}", "text": f"contract {batch} {i}"} for i in range(1000)]
+        assert client.post("/collections/c/items", json={"items": items}).status_code == 202
+
+    assert client.get("/collections/c").json()["waiting"] == 10_000
+    assert found(client, keywords='"contract 7 77"') == ["7/77"]
+
+
+@needs_database
+def test_another_model_embeds_the_texts_again(client, platform):
+    fill(client, *ITEMS)
+    settled(client)
+
+    platform.refusing = CLIP
+    answer = client.patch("/collections/c", json={"model": CLIP})
+    assert (answer.status_code, answer.json()["model"]) == (200, CLIP)
+    assert client.get("/collections/c").json()["waiting"] == 4
+    assert found(client, keywords="contracts") == ["a"]
+
+    platform.refusing = None
+    stats = settled(client)
+    assert (stats["ready"], stats["dimensions"]) == (4, 7)
+    assert found(client, text="dog", top_k=1) == ["c"]
+
+
+@needs_database
+def test_an_answer_from_the_former_model_is_not_stored(client, load):
+    store = load("semantic-search", "store")
+    fill(client, ITEMS[0])
+    settled(client)
+    item = client.get("/collections/c/items/a").json()
+
+    async def late():
+        async with await store.connect() as connection:
+            await store.run(
+                connection, "embedding_create_text", collection="c", id="a",
+                hash=item["content_hash"], model="acme/former", embedding="[1,2]", error="",
+            )
+
+    asyncio.run(late())
+    assert client.get("/collections/c").json()["dimensions"] == 5
+
+
+@needs_database
+def test_other_changes_to_a_collection(client, platform):
+    fill(client, ITEMS[0])
+    settled(client)
+    before = platform.submissions
+
+    client.patch("/collections/c", json={"max_characters": 5, "required": {"company": "string"}})
+    settled(client)
+    assert platform.submissions == before
+    assert client.post("/collections/c/items", json={"items": [{"text": "short"}]}).status_code == 422
+    assert client.patch("/collections/nope", json={}).status_code == 404
+
+    # An image model can come later, and cannot change under the images.
+    assert client.patch("/collections/c", json={"image_model": CLIP}).status_code == 200
+    dog = {"image": picture("a dog"), "data": {"company": "acme"}}
+    assert client.post("/collections/c/items", json={"items": [dog]}).status_code == 202
+    assert client.patch("/collections/c", json={"image_model": "acme/other"}).status_code == 409
+
+
+# ---------------------------------------------------------------------------
+# Images
+# ---------------------------------------------------------------------------
+
+PICTURES = [
+    {"id": "dog", "image": picture("a hound"), "data": {"year": 2020}},
+    {"id": "bill", "image": picture("a bill"), "text": "An invoice from Acme", "data": {"year": 2023}},
+    {"id": "note", "text": "The dog is at the vet"},
+]
+
+
+def stored_images(client) -> int:
+    with psycopg.connect(DATABASE) as connection:
+        return connection.execute("SELECT count(image) FROM items").fetchone()[0]
+
+
+@needs_database
+def test_images_from_start_to_finish(client):
+    fill(client, *PICTURES, image_model=CLIP)
+    stats = settled(client)
+    assert (stats["items"], stats["ready"], stats["texts"], stats["images"]) == (3, 3, 2, 2)
+    assert (stats["dimensions"], stats["image_dimensions"]) == (5, 7)
+    assert stored_images(client) == 0
+
+    assert found(client, image=picture("a dog"), top_k=1) == ["dog"]
+    assert set(found(client, text="dog", top_k=2)) == {"dog", "note"}
+    assert found(client, image=picture("a dog"), data={"year": {"gt": 2021}}) == ["bill"]
+    assert found(client, keywords="invoice", image=picture("a bill"))[0] == "bill"
+
+    item = client.get("/collections/c/items/dog").json()
+    assert len(item["image_hash"]) == 64 and item["text"] == ""
+
+
+@needs_database
+def test_an_image_with_no_id_is_known_by_its_hash(client):
+    ids = fill(client, {"image": picture("x"), "text": "one"}, image_model=CLIP)
+    same = {"image": "data:image/png;base64," + picture("x"), "text": "two"}
+    assert client.post("/collections/c/items", json={"items": [same]}).json()["ids"] == ids
+
+
+@needs_database
+def test_updating_an_item_with_an_image(client, platform):
+    fill(client, PICTURES[1], image_model=CLIP)
+    settled(client)
+    before = client.get("/collections/c/items/bill").json()["image_hash"]
+    assert platform.submissions == 2
+
+    # No image: the one that was there stays.
+    client.post("/collections/c/items", json={"items": [{"id": "bill", "text": "Paid"}]})
+    settled(client)
+    assert platform.submissions == 3
+    assert client.get("/collections/c/items/bill").json()["image_hash"] == before
+    assert found(client, image=picture("a bill")) == ["bill"]
+
+    # The same image: not embedded again, and not kept.
+    client.post("/collections/c/items", json={"items": [{**PICTURES[1], "text": "Paid"}]})
+    settled(client)
+    assert (platform.submissions, stored_images(client)) == (4, 0)     # the 4th was the query's
+
+    # Another image.
+    client.post("/collections/c/items", json={"items": [{"id": "bill", "image": picture("a dog")}]})
+    settled(client)
+    assert client.get("/collections/c/items/bill").json()["image_hash"] != before
+    assert found(client, image=picture("a dog")) == ["bill"]
+
+
+@needs_database
+def test_an_image_waits_through_a_restart(start, platform):
+    with start() as client:
+        platform.refusing = CLIP
+        fill(client, *PICTURES, image_model=CLIP)
+        time.sleep(0.2)
+        stats = client.get("/collections/c").json()
+        assert (stats["ready"], stats["waiting"]) == (1, 2)
+        assert "did not fit" in stats["problem"] and stored_images(client) == 2
+
+    platform.refusing = None
+
+    with start() as client:
+        assert settled(client)["ready"] == 3
+        assert stored_images(client) == 0
+
+
+@needs_database
+@pytest.mark.parametrize("item", [
+    {"id": "x", "image": base64.b64encode(b"poison").decode()},
+    {"id": "x", "image": picture("a dog"), "text": "poison"},
+])
+def test_an_image_is_dropped_when_its_item_fails(client, item):
+    fill(client, item, image_model=CLIP)
+    assert settled(client)["failed"] == 1
+    assert stored_images(client) == 0
+
+
+@needs_database
+def test_a_collection_without_an_image_model_takes_no_images(client):
+    client.post("/collections", json={"name": "c"})
+    answer = client.post("/collections/c/items", json={"items": [PICTURES[0]]})
+    assert answer.status_code == 422 and "image_model" in answer.text
+    assert client.post("/collections/c/query", json={"image": picture("x")}).status_code == 422
+
+
+@needs_database
+@pytest.mark.parametrize("item", [{}, {"image": "not base64!"}, {"image": ""}, {"id": "x", "data": {}}])
+def test_an_item_needs_something_to_embed(client, item):
+    client.post("/collections", json={"name": "c", "image_model": CLIP})
+    assert client.post("/collections/c/items", json={"items": [item]}).status_code == 422
+
+
+@needs_database
+def test_a_database_from_the_first_version_is_brought_up_to_date(start):
+    with psycopg.connect(DATABASE) as connection:
+        connection.execute("""
+            CREATE TABLE collections (
+                name text PRIMARY KEY, model text NOT NULL, language regconfig NOT NULL,
+                max_characters int NOT NULL, required jsonb NOT NULL,
+                created_at timestamptz NOT NULL DEFAULT now());
+            CREATE TABLE items (
+                collection text NOT NULL REFERENCES collections ON DELETE CASCADE,
+                id text NOT NULL, text text NOT NULL, data jsonb NOT NULL,
+                content_hash text NOT NULL, words tsvector NOT NULL, embedding vector,
+                error text, updated_at timestamptz NOT NULL DEFAULT now(),
+                PRIMARY KEY (collection, id));
+            CREATE INDEX items_waiting ON items (updated_at) WHERE embedding IS NULL AND error IS NULL;
+            INSERT INTO collections VALUES ('c', 'acme/small', 'english', 1000, '{}');
+            INSERT INTO items VALUES
+                ('c', 'old', 'A dog', '{}', 'h1', 'dog', '[0.01,0,0,1,0]'),
+                ('c', 'waiting', 'A bill', '{}', 'h2', 'bill', NULL);
+        """)
+
+    for _ in range(2):
+        with start() as client:
+            stats = settled(client)
+            assert (stats["ready"], stats["images"]) == (2, 0)
+            assert found(client, text="hound", top_k=1) == ["old"]
 
 
 # ---------------------------------------------------------------------------

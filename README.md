@@ -17,7 +17,7 @@ operations to agents at `/mcp`.
 | Application | Does |
 |---|---|
 | [models](models/README.md) | lists the host's models, describes them, sends them work and returns the results |
-| [semantic-search](semantic-search/README.md) | a database of texts, queried by meaning, words and data |
+| [semantic-search](semantic-search/README.md) | a database of texts and images, queried by meaning, words and data |
 
 ## What belongs here
 
@@ -28,24 +28,20 @@ docstrings what a model needs to know to use it.
 ## Tests
 
 ```sh
-pip install -r tests/requirements.txt
-pytest
+tests/run.sh
 ```
 
-They run each application's own HTTP API against a stand-in for the
-platform, and need no Marigold and no models. They sit outside the
-applications' folders, so they are not part of what is installed.
+It needs Docker. The tests and a Postgres run in containers, which are
+removed when the script ends, however it ends. The tests run each
+application's own HTTP API against a stand-in for the platform, and need
+no Marigold and no models.
 
-Tests that need Postgres with pgvector are skipped unless
-`TEST_DATABASE_URL` names one. It is for tests alone: its tables are
-dropped.
+`wp` runs them on each patch, and before it merges, publishes or
+releases: see `[hooks]` in `workplans/config.toml`. GitHub runs them on
+every push.
 
-```sh
-docker run -d --rm --name test-db -e POSTGRES_PASSWORD=test \
-  -p 127.0.0.1:5433:5432 pgvector/pgvector:pg17
-TEST_DATABASE_URL=postgresql://postgres:test@127.0.0.1:5433/postgres pytest
-docker stop test-db
-```
+The tests sit outside the applications' folders, so they are not part of
+what is installed.
 
 ## Publishing
 

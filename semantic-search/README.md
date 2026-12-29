@@ -1,10 +1,11 @@
 # semantic-search
 
-A database of texts that is queried by meaning.
+A database of texts and images that is queried by meaning.
 
-Its records are **items**: a text, and a JSON object of data about it.
-Items are kept in **collections**. A query finds items by the meaning of
-their text, by the words in it, and by conditions on their data.
+Its records are **items**: a text, an image, or both, and a JSON object
+of data about them. Items are kept in **collections**. A query finds
+items by meaning, by the words in their texts, by a similar image, and
+by conditions on their data.
 
 ## Operations
 
@@ -12,7 +13,7 @@ their text, by the words in it, and by conditions on their data.
 |---|---|---|---|
 | Create | `POST /collections` | `POST /collections/{name}/items` | write |
 | Read | `GET /collections/{name}` | `GET /collections/{name}/items/{id}` | read |
-| Update | | `POST /collections/{name}/items`, with an `id` that exists | write |
+| Update | `PATCH /collections/{name}` | `POST /collections/{name}/items`, with an `id` that exists | write |
 | Delete | `DELETE /collections/{name}` | `DELETE /collections/{name}/items/{id}` | write |
 | Read all | `GET /collections` | | read |
 | Read the fields in the data | `GET /collections/{name}/fields` | | read |
@@ -63,11 +64,19 @@ curl -s -X DELETE $A/collections/contracts
 |---|---|---|
 | `name` | | lower case letters, digits and hyphens |
 | `model` | `sentence-transformers/all-minilm-l6-v2` | the model that embeds its texts |
+| `image_model` | none | the model that embeds its images. A collection without one takes no images |
 | `max_characters` | 1000 | the longest text it takes |
 | `required` | none | fields every item must have, such as `{"company": "string", "year": "number"}`. Types: `string`, `number`, `boolean` |
 | `language` | `english` | how `keywords` treats word endings; `simple` leaves them alone |
 
-A collection cannot be updated. To change a setting, create another.
+All but `name` and `language` can be updated:
+
+- **Another `model`** has every text embedded again, in the background.
+  Meanwhile items are found by `keywords` and `data`, and by `text` as
+  each is ready.
+- **Another `image_model`** is possible while the collection has no
+  images. Images are not kept, so they would have to be sent again.
+- `max_characters` and `required` apply to items stored from then on.
 
 | Model | For | Reads |
 |---|---|---|
@@ -78,17 +87,42 @@ A model ignores the end of a text that is too long for it. Set
 `max_characters` to suit the model. Any other `text-embedding` model on
 the host can be named too.
 
+For images, name `openai/clip-vit-base-patch32` as the `image_model`. It
+places images and texts together, which is what lets a text find an
+image.
+
 ## Create and update items
 
 - Up to 1000 items in a request. All are stored, or none.
 - Split long documents into several items, and put the document and page
   in `data`.
-- An item with no `id` gets the hash of its text.
-- Updating replaces the text and the data.
+- An item with no `id` gets the hash of its image, or else of its text.
+- Updating replaces the text and the data. An update that brings no image
+  keeps the one that was there.
 
-New items are found by `keywords` and `data` at once, and by `text` when
-the model has embedded them. `GET /collections/{name}` counts the items
-that are `ready`, `waiting` and `failed`.
+An item takes an `image` in base64, with or without a `text`:
+
+```sh
+curl -s $A/collections -H "$J" -d '{"name": "photos", "image_model": "openai/clip-vit-base-patch32"}'
+
+echo "{\"items\": [{\"id\": \"beach.jpg\", \"image\": \"$(base64 -w0 beach.jpg)\",
+  \"text\": \"Rhossili, looking south\", \"data\": {\"year\": 2024}}]}" |
+  curl -s $A/collections/photos/items -H "$J" -d @-
+
+curl -s $A/collections/photos/query -H "$J" -d '{"text": "a sandy beach"}'
+```
+
+The image is embedded and then dropped. Its hash is kept, as
+`image_hash`; put the place of the original in `data`.
+
+**Storing items does not wait for the model.** The request is answered
+when the items are in the database, and they are embedded in the
+background, so a large upload can be sent as fast as it goes, 1000 items
+at a time. New items are found by `keywords` and `data` at once, and by
+`text` when they are embedded. Work that waits carries on after a
+restart, and once a model that could not load is back.
+`GET /collections/{name}` counts the items that are `ready`, `waiting`
+and `failed`.
 
 ## Query
 
@@ -96,13 +130,14 @@ Give any of these, together or alone:
 
 | Field | Finds |
 |---|---|
-| `text` | items with a similar meaning |
+| `text` | items with a similar meaning, in their texts and their images |
+| `image` | items with a similar image; in base64 |
 | `keywords` | items containing every word, in any form: `contract` finds `contracts`. `"a phrase"`, `or` and `-word` work |
 | `data` | items that meet every condition |
 | `top_k` | the most items to return: 10, or up to 1000 |
 
-With both `text` and `keywords`, the two results are merged, and items
-high in both come first.
+With more than one of `text`, `image` and `keywords`, the results are
+merged, and items high in several come first.
 
 | Condition | Met by |
 |---|---|

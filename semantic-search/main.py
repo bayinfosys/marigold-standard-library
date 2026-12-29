@@ -1,5 +1,5 @@
-"""semantic-search: a database of texts, searched by meaning, by words and
-by conditions on their data.
+"""semantic-search: a database of texts and images, searched by meaning, by
+words and by conditions on their data.
 
 Its records are items, and items are kept in collections. An operation is
 named for what it does to them: create, read, update, delete or query.
@@ -12,6 +12,8 @@ named for what it does to them: create, read, update, delete or query.
 """
 
 import asyncio
+import base64
+import binascii
 import hashlib
 import json
 
@@ -22,7 +24,7 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 import embed
 import store
@@ -90,9 +92,34 @@ def storable(value):
     return value
 
 
+def image_bytes(image: str) -> bytes:
+    """The image in a base64 string, which may be a data URL."""
+    if image.startswith("data:"):
+        image = image.partition(",")[2]
+
+    try:
+        found = base64.b64decode("".join(image.split()), validate=True)
+    except (binascii.Error, ValueError):
+        found = b""
+
+    if not found:
+        raise ValueError("the image is not base64")
+
+    return found
+
+
+def base64_image(value: str | None) -> str | None:
+    """Plain base64, whatever form the image was sent in."""
+    return None if value is None else base64.b64encode(image_bytes(value)).decode()
+
+
 class Collection(BaseModel):
     name: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$", max_length=100)
-    model: str = Field(DEFAULT_MODEL, description="The text-embedding model, for good.")
+    model: str = Field(DEFAULT_MODEL, description="The text-embedding model.")
+    image_model: str | None = Field(
+        None,
+        description="The image-embedding model. A collection without one takes no images.",
+    )
     language: str = Field("english", description="For keywords: a Postgres text search language, or simple.")
     max_characters: int = Field(
         1000, ge=1, description="Longer texts are refused, since the model would ignore their end."
@@ -102,12 +129,22 @@ class Collection(BaseModel):
     )
 
 
+class CollectionChanges(BaseModel):
+    model: str | None = Field(None, description="Every text is embedded again, in the background.")
+    image_model: str | None = Field(None, description="Possible while the collection has no images.")
+    max_characters: int | None = Field(None, ge=1, description="For items stored from now on.")
+    required: dict[str, FieldType] | None = Field(None, description="For items stored from now on.")
+
+
 class CollectionStats(Collection):
     items: int
     ready: int
     waiting: int
     failed: int
+    texts: int
+    images: int
     dimensions: int | None
+    image_dimensions: int | None
     content_bytes: int
     vector_bytes: int
     index_bytes: int = Field(description="The indexes, which all collections share.")
@@ -126,11 +163,21 @@ class FieldSummary(BaseModel):
 
 
 class Item(BaseModel):
-    id: str | None = Field(None, min_length=1, max_length=500, description="The text's hash when left out.")
-    text: str = Field(min_length=1)
-    data: dict = Field(default={}, description="Anything about the text; queries put conditions on it.")
+    id: str | None = Field(None, min_length=1, max_length=500, description="The hash of the image, or of the text, when left out.")
+    text: str = ""
+    image: str | None = Field(
+        None, description="In base64. It is embedded and then dropped; its hash is kept."
+    )
+    data: dict = Field(default={}, description="Anything about the item; queries put conditions on it.")
 
     _storable = field_validator("id", "text", "data")(storable)
+    _image = field_validator("image")(base64_image)
+
+    @model_validator(mode="after")
+    def _has_content(self):
+        if not self.text and not self.image:
+            raise ValueError("an item needs a text, an image, or both")
+        return self
 
 
 class Items(BaseModel):
@@ -142,7 +189,8 @@ class Created(BaseModel):
 
 
 class Query(BaseModel):
-    text: str | None = Field(None, min_length=1, description="Finds items with a similar meaning.")
+    text: str | None = Field(None, min_length=1, description="Finds items with a similar meaning, in their texts and their images.")
+    image: str | None = Field(None, description="In base64. Finds items with a similar image.")
     keywords: str | None = Field(
         None, min_length=1,
         description='Finds items that contain all of these words. "a phrase" in quotes, or, and -word work.',
@@ -157,13 +205,18 @@ class Query(BaseModel):
     top_k: int = Field(10, ge=1, le=1000, description="The most items to return.")
 
     _storable = field_validator("text", "keywords", "data")(storable)
+    _image = field_validator("image")(base64_image)
 
 
 class Match(BaseModel):
     id: str
     text: str
     data: dict
-    distance: float | None = Field(None, description="From the query's text: 0 is alike, 1 unrelated.")
+    image_hash: str | None = None
+    distance: float | None = Field(
+        None, description="From the query to the item's text: 0 is alike, 1 unrelated."
+    )
+    image_distance: float | None = Field(None, description="From the query to the item's image.")
 
 
 class Matches(BaseModel):
@@ -187,12 +240,14 @@ async def find(connection, collection: str) -> dict:
 async def create_collection(collection: Collection) -> Collection:
     """Create a collection."""
     collection.model = collection.model.lower()
+    collection.image_model = collection.image_model and collection.image_model.lower()
 
     async with await store.connect() as connection:
         try:
             made = await store.run(
                 connection, "collection_create",
-                **collection.model_dump(exclude={"required"}),
+                **collection.model_dump(exclude={"required", "image_model"}),
+                image_model=collection.image_model or "",
                 required=json.dumps(collection.required),
             )
         except store.UnknownLanguage:
@@ -219,7 +274,14 @@ async def read_collection(collection: str) -> CollectionStats:
         found = await find(connection, collection)
         (numbers,) = await store.run(connection, "collection_read_stats", collection=collection)
 
-    problem = app.state.indexer.problem(found["model"]) if numbers["waiting"] else None
+    problem = None
+
+    if numbers["waiting"]:
+        indexer = app.state.indexer
+        problem = indexer.problem("text-embedding", found["model"]) or indexer.problem(
+            "image-embedding", found["image_model"]
+        )
+
     return CollectionStats(**found, **numbers, problem=problem)
 
 
@@ -233,6 +295,44 @@ async def read_fields(collection: str, commonest: int = 10) -> list[FieldSummary
         rows = await store.run(connection, "fields_read", collection=collection, commonest=max(commonest, 0))
 
     return [FieldSummary(**{**row, "commonest": row["commonest"] or []}) for row in rows]
+
+
+@app.patch("/collections/{collection}", tags=WRITE)
+async def update_collection(collection: str, body: CollectionChanges) -> Collection:
+    """Update a collection's settings. With another model, its texts are
+    embedded again in the background: they are found by words and data all
+    the while, and by meaning as each is ready."""
+    changes = body.model_dump(exclude_none=True)
+
+    for field in ("model", "image_model"):
+        if field in changes:
+            changes[field] = changes[field].lower()
+
+    async with await store.connect() as connection:
+        found = await find(connection, collection)
+        new = {**found, **changes}
+
+        if new["image_model"] != found["image_model"]:
+            (numbers,) = await store.run(connection, "collection_read_stats", collection=collection)
+
+            if numbers["images"]:
+                raise HTTPException(
+                    409,
+                    "the collection's images are not kept, so another model cannot embed them; "
+                    "create a collection and send them to it",
+                )
+
+        await store.run(
+            connection, "collection_update", name=collection, model=new["model"],
+            image_model=new["image_model"] or "", max_characters=new["max_characters"],
+            required=json.dumps(new["required"]),
+        )
+
+        if new["model"] != found["model"]:
+            await store.run(connection, "embeddings_delete", collection=collection)
+
+    app.state.indexer.wake()
+    return Collection(**new)
 
 
 @app.delete("/collections/{collection}", status_code=204, tags=WRITE)
@@ -265,6 +365,9 @@ def problems(item: Item, collection: dict) -> list[str]:
             f"{collection['max_characters']}; split it into several items"
         )
 
+    if item.image and not collection["image_model"]:
+        found.append("the collection takes no images; create one with an image_model")
+
     for field, wanted in sorted(collection["required"].items()):
         if field not in item.data:
             found.append(f"data has no '{field}'")
@@ -277,7 +380,8 @@ def problems(item: Item, collection: dict) -> list[str]:
 @app.post("/collections/{collection}/items", status_code=202, tags=WRITE)
 async def create_items(collection: str, body: Items) -> Created:
     """Create items, and update those whose ids are there already. All are
-    stored or none. They are found by words and data at once, and by
+    stored or none. An update that brings no image keeps the one that was
+    there. They are found by words and data at once, and by
     meaning when their embeddings are ready."""
     ids = []
 
@@ -294,10 +398,12 @@ async def create_items(collection: str, body: Items) -> Created:
 
         for item in body.items:
             content_hash = hashlib.sha256(item.text.encode()).hexdigest()
-            ids.append(item.id or content_hash)
+            image_hash = hashlib.sha256(base64.b64decode(item.image)).hexdigest() if item.image else ""
+            ids.append(item.id or image_hash or content_hash)
             await store.run(
                 connection, "item_create", collection=collection, id=ids[-1], text=item.text,
                 data=json.dumps(item.data), content_hash=content_hash, language=found["language"],
+                image=item.image or "", image_hash=image_hash,
             )
 
     app.state.indexer.wake()
@@ -306,7 +412,8 @@ async def create_items(collection: str, body: Items) -> Created:
 
 @app.get("/collections/{collection}/items/{id:path}", tags=READ)
 async def read_item(collection: str, id: str) -> dict:
-    """Read one item, with its content hash and whether it is ready."""
+    """Read one item, with the hashes of its text and image, and whether it is
+    ready."""
     async with await store.connect() as connection:
         rows = await store.run(connection, "item_read", collection=collection, id=id)
 
@@ -328,23 +435,35 @@ async def delete_item(collection: str, id: str) -> None:
 # Query
 # ---------------------------------------------------------------------------
 
-def merge(lists: list[list[dict]], top_k: int) -> list[dict]:
-    """One list from several, by reciprocal rank fusion: an item scores
-    for its place in each list, so one that is high in both comes first."""
+def merge(parts: dict[str, list[list[dict]]], top_k: int) -> list[dict]:
+    """One list from the results of each part of a query, by reciprocal rank
+    fusion.
+
+    An item scores for its place in each part, so one that is high for
+    the text and for the keywords comes first. A text is looked for in
+    texts and in images, and there an item scores for its better place: it
+    may well have only one of the two.
+    """
     scores, rows = {}, {}
 
-    for ranked in lists:
-        for place, row in enumerate(ranked, start=1):
-            scores[row["id"]] = scores.get(row["id"], 0) + 1 / (RANK_CONSTANT + place)
-            rows[row["id"]] = {**row, **rows.get(row["id"], {})}
+    for lists in parts.values():
+        best = {}
+
+        for ranked in lists:
+            for place, row in enumerate(ranked, start=1):
+                best[row["id"]] = min(place, best.get(row["id"], place))
+                rows[row["id"]] = {**row, **rows.get(row["id"], {})}
+
+        for id, place in best.items():
+            scores[id] = scores.get(id, 0) + 1 / (RANK_CONSTANT + place)
 
     return [rows[id] for id in sorted(rows, key=lambda id: (-scores[id], id))[:top_k]]
 
 
-async def query_embedding(model: str, text: str) -> str:
+async def query_embedding(type: str, model: str, input: str) -> str:
     try:
         return await asyncio.wait_for(
-            embed.embed(app.state.indexer.platform, model, text), QUERY_WAIT
+            embed.embed(app.state.indexer.platform, type, model, input), QUERY_WAIT
         )
     except asyncio.TimeoutError:
         raise HTTPException(503, "the model is still loading or busy; try again shortly") from None
@@ -357,9 +476,10 @@ async def query_embedding(model: str, text: str) -> str:
 @app.post("/collections/{collection}/query", tags=READ)
 async def query(collection: str, body: Query) -> Matches:
     """Query a collection, best matches first. text finds items with a
-    similar meaning, and keywords those that contain the words; give both
-    to have the two merged. data limits the results to items that meet its
-    conditions, and on its own reads them."""
+    similar meaning, in their texts and their images; image finds similar
+    images; keywords finds the texts that contain the words. The results of
+    each are merged. data limits them to items that meet its conditions,
+    and on its own reads those items."""
     try:
         conditions = jsonpath(body.data)
     except ValueError as e:
@@ -368,24 +488,48 @@ async def query(collection: str, body: Query) -> Matches:
     async with await store.connect() as connection:
         found = await find(connection, collection)
 
-    embedding = await query_embedding(found["model"], body.text) if body.text else None
+    if body.image and not found["image_model"]:
+        raise HTTPException(422, "the collection has no images; it was created without an image_model")
 
-    both = body.text and body.keywords
+    # What to embed: (part of the query, statement, model type, model, input).
+    wanted = []
+
+    if body.text:
+        wanted.append(("text", "query_text", "text-embedding", found["model"], body.text))
+    if body.text and found["image_model"]:
+        # The text side of the model that embedded the images.
+        wanted.append(("text", "query_image", "text-embedding", found["image_model"], body.text))
+    if body.image:
+        wanted.append(("image", "query_image", "image-embedding", found["image_model"], body.image))
+
+    vectors = await asyncio.gather(*(query_embedding(*rest) for _, _, *rest in wanted))
+
+    # What to run: (part of the query, statement, its values).
+    searches = [
+        (part, name, {"embedding": vector}) for (part, name, *_), vector in zip(wanted, vectors)
+    ]
+
+    if body.keywords:
+        words = {"keywords": body.keywords, "language": found["language"]}
+        searches.append(("keywords", "query_words", words))
+
+    if not searches:
+        searches.append(("data", "query_data", {}))
+
     limits = {
         "collection": collection,
         "conditions": conditions,
-        "limit": body.top_k * MERGE_DEPTH if both else body.top_k,
+        "limit": body.top_k * MERGE_DEPTH if len(searches) > 1 else body.top_k,
     }
-    lists = []
+    parts = {}
 
     async with await store.connect() as connection:
-        if embedding:
-            lists.append(await store.run(connection, "query_meaning", embedding=embedding, **limits))
-        if body.keywords:
-            lists.append(await store.run(
-                connection, "query_words", keywords=body.keywords, language=found["language"], **limits
-            ))
-        if not lists:
-            lists.append(await store.run(connection, "query_data", **limits))
+        now = await find(connection, collection)
 
-    return Matches(items=merge(lists, body.top_k) if both else lists[0])
+        if (now["model"], now["image_model"]) != (found["model"], found["image_model"]):
+            raise HTTPException(503, "the collection's model has just changed; try again")
+
+        for part, name, values in searches:
+            parts.setdefault(part, []).append(await store.run(connection, name, **values, **limits))
+
+    return Matches(items=merge(parts, body.top_k))
