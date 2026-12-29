@@ -7,6 +7,7 @@ named for what it does to them: create, read, update, delete or query.
     main.py         the HTTP API
     store.py        runs the statements in sql/
     conditions.py   a query's data, as a Postgres jsonpath
+    page.html       the web page, which uses this API and nothing else
     embed.py        embeddings from the platform, and the queue of items
                     that wait for one
 """
@@ -19,11 +20,12 @@ import json
 
 from contextlib import asynccontextmanager
 from datetime import datetime
-from typing import Literal
+from pathlib import Path
+from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query as QueryParameter, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 import embed
@@ -182,6 +184,21 @@ class Item(BaseModel):
 
 class Items(BaseModel):
     items: list[Item] = Field(min_length=1, max_length=1000)
+
+
+class StoredItem(BaseModel):
+    id: str
+    text: str
+    data: dict
+    image_hash: str | None
+    status: Literal["ready", "waiting", "failed"]
+    error: str | None
+    updated_at: datetime
+
+
+class Page(BaseModel):
+    items: list[StoredItem]
+    next: str | None = Field(description="Give this as after for the next page; null on the last.")
 
 
 class Created(BaseModel):
@@ -410,6 +427,22 @@ async def create_items(collection: str, body: Items) -> Created:
     return Created(ids=ids)
 
 
+@app.get("/collections/{collection}/items", tags=READ)
+async def read_items(
+    collection: str, after: str = "", limit: Annotated[int, QueryParameter(ge=1, le=1000)] = 50
+) -> Page:
+    """Read a collection's items a page at a time, in order of id."""
+    async with await store.connect() as connection:
+        await find(connection, collection)
+        # One more than the page, to know whether there is another.
+        rows = await store.run(
+            connection, "items_read", collection=collection, after=after, limit=limit + 1
+        )
+
+    more = len(rows) > limit
+    return Page(items=rows[:limit], next=rows[limit - 1]["id"] if more else None)
+
+
 @app.get("/collections/{collection}/items/{id:path}", tags=READ)
 async def read_item(collection: str, id: str) -> dict:
     """Read one item, with the hashes of its text and image, and whether it is
@@ -533,3 +566,18 @@ async def query(collection: str, body: Query) -> Matches:
             parts.setdefault(part, []).append(await store.run(connection, name, **values, **limits))
 
     return Matches(items=merge(parts, body.top_k))
+
+
+# ---------------------------------------------------------------------------
+# The web page
+# ---------------------------------------------------------------------------
+
+@app.get("/", include_in_schema=False)
+async def page() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "page.html", headers={
+        # The page runs its own script and calls this API. It loads nothing
+        # from elsewhere.
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
+                                   "script-src 'unsafe-inline'; connect-src 'self'; img-src data:",
+        "Cache-Control": "no-cache",
+    })

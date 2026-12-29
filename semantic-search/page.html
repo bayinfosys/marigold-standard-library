@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>semantic-search</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light dark;
+    --text: light-dark(#1d2321, #e6e9e7);
+    --quiet: light-dark(#5b6662, #9aa5a0);
+    --line: light-dark(#d9dedb, #343b38);
+    --ground: light-dark(#ffffff, #161a18);
+    --raised: light-dark(#f4f6f5, #1f2422);
+    --accent: light-dark(#0b6b57, #63c9b0);
+    --wait: light-dark(#8a5a00, #e0b050);
+    --bad: light-dark(#a62b1f, #f08a7c);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: var(--text); background: var(--ground); }
+  main { max-width: 72rem; margin: 0 auto; padding: 1.25rem; }
+  h1 { font-size: 1.15rem; margin: 0; }
+  h2 { font-size: 1rem; margin: 2rem 0 .5rem; }
+  header { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; align-items: center; justify-content: space-between; }
+  label { display: grid; gap: .25rem; color: var(--quiet); font-size: .85rem; }
+  input, select, button, textarea { font: inherit; color: var(--text); background: var(--ground); border: 1px solid var(--line); border-radius: 4px; padding: .45rem .6rem; min-width: 0; }
+  textarea { font-family: ui-monospace, monospace; font-size: .85rem; resize: vertical; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; color: var(--quiet); }
+  button.main { background: var(--accent); border-color: var(--accent); color: var(--ground); }
+  form { display: grid; gap: .75rem; grid-template-columns: 2fr 1fr; background: var(--raised); padding: 1rem; border-radius: 6px; margin-top: 1rem; }
+  form .row { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
+  form .wide { grid-column: 1 / -1; }
+  @media (max-width: 40rem) { form { grid-template-columns: 1fr; } }
+  dl { display: flex; flex-wrap: wrap; gap: .5rem 2rem; margin: 1rem 0 0; }
+  dt { color: var(--quiet); font-size: .85rem; }
+  dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-weight: 500; font-size: .85rem; color: var(--quiet); }
+  th, td { padding: .5rem .75rem .5rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td { overflow-wrap: anywhere; }
+  td.id, td.data { font-family: ui-monospace, monospace; font-size: .82rem; }
+  td.id { min-width: 8rem; max-width: 14rem; }
+  td.short { white-space: nowrap; }
+  td.data { min-width: 12rem; white-space: pre-wrap; }
+  td.text { min-width: 16rem; white-space: pre-wrap; }
+  td.number, th.number { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .chips { display: flex; flex-wrap: wrap; gap: .3rem; }
+  .chips button { padding: .1rem .5rem; font-size: .82rem; }
+  .quiet { color: var(--quiet); }
+  .waiting { color: var(--wait); }
+  .failed, .error { color: var(--bad); }
+  .bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: .75rem; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>semantic-search</h1>
+    <label id="chooser" hidden>Collection <select id="collection"></select></label>
+  </header>
+
+  <p id="notice" role="status" hidden></p>
+
+  <div id="body" hidden>
+    <dl id="stats"></dl>
+    <p id="problem" class="failed" hidden></p>
+
+    <form id="query">
+      <label>Meaning <input name="text" autocomplete="off"></label>
+      <label>Keywords <input name="keywords" autocomplete="off"></label>
+      <label class="wide">Conditions on the data, in JSON
+        <textarea name="data" rows="2" spellcheck="false" placeholder='{"year": {"gt": 2021}}'></textarea>
+      </label>
+      <div class="row">
+        <label>Results <input name="top_k" type="number" min="1" max="1000" value="10"></label>
+        <button class="main">Search</button>
+        <button type="button" id="clear">Clear</button>
+      </div>
+    </form>
+
+    <h2 id="heading"></h2>
+    <p id="message" role="status" hidden></p>
+    <div class="scroll"><table id="items"><thead></thead><tbody></tbody></table></div>
+    <div class="bar" id="pages">
+      <button type="button" id="previous">Previous</button>
+      <button type="button" id="next">Next</button>
+      <span id="place" class="quiet"></span>
+    </div>
+
+    <h2>Fields in the data</h2>
+    <div class="scroll"><table id="fields"><thead></thead><tbody></tbody></table></div>
+  </div>
+</main>
+
+<script>
+"use strict";
+
+// Everything shown comes from the API and goes in as text, never as HTML.
+
+const PAGE = 25;
+const $ = id => document.getElementById(id);
+
+// The page is served at the root of the API, with or without a slash.
+const base = location.pathname.replace(/\/?$/, "/");
+
+let starts = [""];          // the `after` of each page so far; the last is on show
+let turn = 0;               // to drop answers that arrive after a newer request
+let timer;
+
+function element(tag, properties = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), properties);
+  node.append(...children.filter(child => child !== null));
+  return node;
+}
+
+async function api(path, body) {
+  let response;
+  try {
+    response = await fetch(base + path, body && {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("The application is not answering.");
+  }
+  const answer = await response.json().catch(() => ({}));
+  if (response.ok) return answer;
+  const detail = answer.detail ?? answer.message ?? `HTTP ${response.status}`;
+  throw new Error(typeof detail === "string" ? detail : detail.map(d => d.msg ?? JSON.stringify(d)).join("; "));
+}
+
+const collection = () => "collections/" + encodeURIComponent($("collection").value);
+const count = n => n.toLocaleString("en-GB");
+
+function size(bytes) {
+  const units = ["bytes", "kB", "MB", "GB", "TB"];
+  let unit = 0;
+  while (bytes >= 1000 && unit < units.length - 1) { bytes /= 1000; unit++; }
+  return `${unit ? bytes.toPrecision(3) : bytes} ${units[unit]}`;
+}
+
+function say(node, text, className = "") {
+  node.textContent = text;
+  node.className = className;
+  node.hidden = !text;
+}
+
+function fill(table, headings, rows) {
+  table.tHead.replaceChildren(rows.length ? element("tr", {}, ...headings.map(([text, className = ""]) =>
+    element("th", {textContent: text, className, scope: "col"}))) : "");
+  table.tBodies[0].replaceChildren(...rows.map(cells => element("tr", {}, ...cells)));
+}
+
+const cell = (content, className = "") => element("td", {className}, content);
+
+const pretty = data => Object.entries(data).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join("\n");
+
+function contents(item) {
+  const node = cell(item.text, "text");
+  if (item.image_hash) node.append(element("div", {className: "quiet", textContent: `image ${item.image_hash.slice(0, 12)}`}));
+  if (item.error) node.append(element("div", {className: "failed", textContent: item.error}));
+  return node;
+}
+
+async function showStats() {
+  clearTimeout(timer);
+  const mine = turn;
+  const stats = await api(collection());
+  if (mine !== turn) return;
+
+  const rows = [
+    ["Items", count(stats.items)],
+    ["Ready", count(stats.ready)],
+    ["Waiting", count(stats.waiting), stats.waiting && "waiting"],
+    ["Failed", count(stats.failed), stats.failed && "failed"],
+    stats.images ? ["Images", count(stats.images)] : null,
+    ["Text and data", size(stats.content_bytes)],
+    ["Vectors", size(stats.vector_bytes)],
+    ["Text model", stats.model + (stats.dimensions ? `, ${stats.dimensions} numbers` : "")],
+    stats.image_model ? ["Image model", stats.image_model] : null,
+  ];
+  $("stats").replaceChildren(...rows.filter(Boolean).map(([name, value, className]) =>
+    element("div", {}, element("dt", {textContent: name}), element("dd", {textContent: value, className: className || ""}))));
+  say($("problem"), stats.problem ? `Items are waiting: ${stats.problem}` : "", "failed");
+
+  if (stats.waiting) timer = setTimeout(() => showStats().catch(() => {}), 2000);
+}
+
+async function showFields() {
+  const mine = turn;
+  const fields = await api(collection() + "/fields?commonest=8");
+  if (mine !== turn) return;
+
+  fill($("fields"), [["Field"], ["Type"], ["Items", "number"], ["Values", "number"], ["Range"], ["Commonest"]],
+    fields.map(field => {
+      const plain = ["string", "number", "boolean"].includes(field.type);
+      const chips = element("div", {className: "chips"}, ...(plain ? field.commonest : []).map(({value, items}) =>
+        element("button", {
+          type: "button", textContent: String(value).slice(0, 60), title: `${count(items)} items. Add as a condition`,
+          onclick: () => addCondition(field.name, value),
+        })));
+      return [
+        cell(field.name, "id"), cell(field.type, "short"), cell(count(field.items), "number"),
+        cell(count(field.distinct_values), "number"),
+        cell(plain && field.distinct_values > 1 ? `${field.lowest} to ${field.highest}` : ""), cell(chips),
+      ];
+    }));
+  if (!fields.length) fill($("fields"), [["Field"]], [[cell("The items have no data.", "quiet")]]);
+}
+
+function conditions() {
+  const written = $("query").data.value.trim();
+  if (!written) return {};
+  let data;
+  try { data = JSON.parse(written); } catch { data = null; }
+  if (data === null || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error('The conditions are not a JSON object, such as {"company": "acme"}.');
+  }
+  return data;
+}
+
+function addCondition(name, value) {
+  try {
+    $("query").data.value = JSON.stringify({...conditions(), [name]: value});
+  } catch (error) {
+    return say($("message"), error.message, "error");
+  }
+  search();
+  $("query").scrollIntoView({block: "nearest"});
+}
+
+async function showPage() {
+  const mine = ++turn;
+  say($("message"), "");
+  const page = await api(`${collection()}/items?limit=${PAGE}&after=${encodeURIComponent(starts.at(-1))}`);
+  if (mine !== turn) return;
+
+  $("heading").textContent = "Items";
+  fill($("items"), [["Id"], ["Contents"], ["Data"], ["Status"]], page.items.map(item =>
+    [cell(item.id, "id"), contents(item), cell(pretty(item.data), "data"), cell(item.status, item.status)]));
+  if (!page.items.length) say($("message"), "The collection has no items.", "quiet");
+
+  $("pages").hidden = starts.length === 1 && page.next === null;
+  $("previous").disabled = starts.length === 1;
+  $("next").disabled = page.next === null;
+  $("next").onclick = () => { starts.push(page.next); run(showPage); };
+  $("place").textContent = `Page ${count(starts.length)}`;
+}
+
+async function search() {
+  const form = $("query");
+  let query;
+  try {
+    query = {data: conditions(), top_k: Number(form.top_k.value) || 10};
+  } catch (error) {
+    return say($("message"), error.message, "error");
+  }
+  if (form.text.value.trim()) query.text = form.text.value;
+  if (form.keywords.value.trim()) query.keywords = form.keywords.value;
+  if (!query.text && !query.keywords && !Object.keys(query.data).length) {
+    starts = [""];
+    return run(showPage);
+  }
+
+  const mine = ++turn;
+  $("heading").textContent = "Results";
+  $("pages").hidden = true;
+  fill($("items"), [], []);
+  say($("message"), query.text ? "Searching. The model may have to load first." : "Searching.", "quiet");
+
+  await run(async () => {
+    const {items} = await api(collection() + "/query", query);
+    if (mine !== turn) return;
+    const distance = d => d === null ? "" : d.toFixed(3);
+    const images = items.some(item => item.image_distance !== null);
+    fill($("items"), [["Id"], ["Contents"], ["Data"], ["Distance", "number"], ...(images ? [["Image distance", "number"]] : [])],
+      items.map(item => [
+        cell(item.id, "id"), contents(item), cell(pretty(item.data), "data"), cell(distance(item.distance), "number"),
+        ...(images ? [cell(distance(item.image_distance), "number")] : []),
+      ]));
+    say($("message"), items.length ? `${count(items.length)} found, best first.` : "Nothing found.", "quiet");
+  });
+}
+
+// Run something, and show what goes wrong unless a newer request is on.
+async function run(what) {
+  try {
+    const done = what();
+    const mine = turn;
+    try { await done; } catch (error) { if (mine === turn) throw error; }
+  } catch (error) {
+    fill($("items"), [], []);
+    say($("message"), error.message, "error");
+  }
+}
+
+async function choose() {
+  starts = [""];
+  history.replaceState(null, "", "#" + $("collection").value);
+  await run(showPage);
+  await Promise.all([run(showStats), run(showFields)]);
+}
+
+$("collection").onchange = () => { $("query").reset(); choose(); };
+$("previous").onclick = () => { starts.pop(); run(showPage); };
+$("clear").onclick = () => { $("query").reset(); starts = [""]; run(showPage); };
+$("query").onsubmit = event => { event.preventDefault(); search(); };
+
+(async () => {
+  try {
+    const names = (await api("collections")).map(c => c.name);
+    if (!names.length) return say($("notice"), "There are no collections yet. Create one with POST /collections.", "quiet");
+    $("collection").append(...names.map(name => element("option", {textContent: name, value: name})));
+    const wanted = location.hash.slice(1);
+    if (names.includes(wanted)) $("collection").value = wanted;
+    $("chooser").hidden = $("body").hidden = false;
+    await choose();
+  } catch (error) {
+    say($("notice"), error.message, "error");
+  }
+})();
+</script>
+</body>
+</html>

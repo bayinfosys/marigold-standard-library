@@ -213,6 +213,30 @@ def test_items_one_by_one(client):
 
 
 @needs_database
+def test_reading_items_a_page_at_a_time(client):
+    names = sorted(f"{i}/{i % 3}" for i in range(7))
+    fill(client, *({"id": name, "text": "x"} for name in names))
+
+    read, after = [], ""
+    while after is not None:
+        page = client.get("/collections/c/items", params={"limit": 3, "after": after}).json()
+        read.append([item["id"] for item in page["items"]])
+        after = page["next"]
+
+    assert [len(ids) for ids in read] == [3, 3, 1] and sum(read, []) == names
+    assert client.get("/collections/c/items?limit=7").json()["next"] is None
+    assert client.get("/collections/c/items?limit=0").status_code == 422
+    assert client.get("/collections/nope/items").status_code == 404
+
+
+@needs_database
+def test_the_web_page(client):
+    answer = client.get("/")
+    assert answer.headers["content-type"].startswith("text/html")
+    assert "default-src 'none'" in answer.headers["content-security-policy"]
+
+
+@needs_database
 def test_an_item_with_no_id_is_known_by_its_hash(client):
     ids = fill(client, {"text": "same"}, {"text": "same"})
     assert ids[0] == ids[1] and settled(client)["items"] == 1

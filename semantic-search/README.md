@@ -15,13 +15,21 @@ by conditions on their data.
 | Read | `GET /collections/{name}` | `GET /collections/{name}/items/{id}` | read |
 | Update | `PATCH /collections/{name}` | `POST /collections/{name}/items`, with an `id` that exists | write |
 | Delete | `DELETE /collections/{name}` | `DELETE /collections/{name}/items/{id}` | write |
-| Read all | `GET /collections` | | read |
+| Read all | `GET /collections` | `GET /collections/{name}/items`, a page at a time | read |
 | Read the fields in the data | `GET /collections/{name}/fields` | | read |
 | Query | | `POST /collections/{name}/query` | read |
 
 Routes are under `/apps/semantic-search/api`, and are documented at
 `/apps/semantic-search/api/docs`. Language models have three of them as
 tools, all read: `read_collections`, `read_fields` and `query`.
+
+## Web page
+
+`http://localhost:8000/apps/semantic-search/api/` shows a collection's
+statistics, its items a page at a time, and the fields in their data,
+and runs queries. It uses the operations above, reads only, and loads
+nothing from other sites. Select a value under **Fields in the data** to
+add it to the conditions.
 
 ## Example
 
@@ -123,6 +131,17 @@ at a time. New items are found by `keywords` and `data` at once, and by
 restart, and once a model that could not load is back.
 `GET /collections/{name}` counts the items that are `ready`, `waiting`
 and `failed`.
+
+## Read the items
+
+`GET /collections/{name}/items` returns items in order of id, 50 at a
+time, or up to 1000 with `limit`. Give `next` from the answer as `after`
+to read the next page; it is null on the last.
+
+```sh
+curl -s "$A/collections/contracts/items?limit=100"
+curl -s -G $A/collections/contracts/items -d limit=100 --data-urlencode "after=acme/p12"
+```
 
 ## Query
 
