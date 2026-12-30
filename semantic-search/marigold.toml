@@ -1,7 +1,7 @@
 [application]
 name = "semantic-search"
 description = "A database of texts and images, queried by meaning, by words, and by conditions on their data."
-marigold_version = "0.9.0"
+marigold_version = "0.9.1"
 models_yaml = ["models.yaml"]
 database = true
 
@@ -12,3 +12,11 @@ tools = ["read_collections", "read_fields", "query"]
 [execution]
 image = "ghcr.io/bayinfosys/marigold-executor-python-api"
 command = ["uvicorn", "main:app"]
+
+# The model a collection has unless it names another.
+[aliases]
+model = "sentence-transformers/all-minilm-l6-v2"
+
+# models.yaml has a third text-embedding model, CLIP's, for finding images.
+[evals.aliases]
+model = ["sentence-transformers/all-minilm-l6-v2", "baai/bge-m3"]

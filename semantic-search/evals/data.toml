@@ -1,0 +1,10 @@
+# Data for `marigold application evaluate semantic-search`. The files are
+# downloaded when it runs, and are not part of this application.
+
+[scifact]
+format = "beir"
+url = "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/scifact.zip"
+sha256 = "536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165"
+licence = "claims: CC BY 4.0; abstracts: ODC-By 1.0"
+description = "5,183 abstracts of scientific papers, and 300 claims with the papers that support or refute them"
+score = ["ndcg@10"]

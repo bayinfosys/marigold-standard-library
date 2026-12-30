@@ -29,8 +29,7 @@ tools, all read: `read_collections`, `read_fields` and `query`.
 statistics, its items a page at a time, and the fields in their data,
 and runs queries. It uses the operations above, reads only, and loads
 nothing from other sites. Select a value under **Fields in the data** to
-add it to the conditions. On marigold 0.9.0 the page is at
-`/apps/semantic-search/api/`.
+add it to the conditions.
 
 ## Example
 
@@ -181,6 +180,46 @@ An item that lacks the field, or holds it as another type, meets no
 condition on it. `GET /collections/{name}/fields` shows which fields
 there are, with their types and how many items have them. Dates compare
 correctly when written `2021-06-30`.
+
+## Evaluate the models
+
+```sh
+marigold application evaluate semantic-search
+```
+
+This compares the text models on SciFact, 300 scientific claims to match
+with 5,183 abstracts, and downloads it the first time (3 MB). Each claim
+is searched for in four ways:
+
+| Column | Searches by |
+|---|---|
+| `meaning+bm25` | `text`, and any of its words as `keywords` ranked by BM25 |
+| `meaning` | `text` |
+| `bm25` | any of its words, ranked by BM25 |
+| `postgres` | any of its words, ranked by Postgres |
+
+The score is nDCG over the first 10 results: 1 when the right items come
+first. The last two columns do not use the model, and are the same in
+every row.
+
+Your own documents say more about your use than SciFact does. Write
+them in the BEIR layout and name the folder in a `data.toml`:
+
+```toml
+[mine]
+format = "beir"
+path = "my-documents"
+score = ["ndcg@10"]
+```
+
+```sh
+marigold application evaluate semantic-search --add-data data.toml --dataset mine
+marigold application evaluate semantic-search --alias model=acme/another-model
+```
+
+The documents go in a collection called `evals-...`, which is deleted at
+the end. [Evals](https://marigold.run/docs/evals.html) describes the
+layout and the results.
 
 ## Storage
 
