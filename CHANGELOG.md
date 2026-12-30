@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.0.3 (2026-12-30)
+
+### Added
+
+- Evaluate the models of semantic-search (semantic-search evals, 2026-12-30-semantic-search-evals/0000)
+
+### Changed
+
+- Build with marigold 0.9.1 (semantic-search evals, 2026-12-30-semantic-search-evals/0001)
+
 ## v0.0.2 (2026-12-29)
 
 ### Breaking
