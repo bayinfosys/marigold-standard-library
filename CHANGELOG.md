@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.0.4 (2026-12-31)
+
+### Added
+
+- The fetch application (fetch, 2026-12-30-fetch/0000)
+- The new name of the database (semantic-search names, 2026-12-31-semantic-search-names/0000)
+
+### Changed
+
+- Where SciFact is from (semantic-search names, 2026-12-31-semantic-search-names/0001)
+
 ## v0.0.3 (2026-12-30)
 
 ### Added
