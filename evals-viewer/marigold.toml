@@ -1,0 +1,12 @@
+[application]
+name = "evals-viewer"
+description = "Tables, charts and comparisons of the evaluation results stored on this host."
+marigold_version = "0.9.4"
+models_yaml = []
+
+[application.endpoint]
+port = 8080
+
+[execution]
+image = "ghcr.io/bayinfosys/marigold-executor-python-api"
+command = ["uvicorn", "main:app"]

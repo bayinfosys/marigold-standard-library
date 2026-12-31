@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>evals-viewer</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="api/web/style.css">
+<script src="api/web/chart.js" defer></script>
+<script src="api/web/app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>evals-viewer</h1>
+  <nav>
+    <a href="#evaluations">Evaluations</a>
+    <a href="#scores">Scores</a>
+    <a href="#compare">Compare</a>
+    <a href="#rows">Rows</a>
+  </nav>
+</header>
+<main id="view" tabindex="-1"></main>
+<dialog id="row"><button type="button" id="close">Close</button><div id="detail"></div></dialog>
+</body>
+</html>
