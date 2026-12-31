@@ -1,7 +1,7 @@
 [application]
 name = "semantic-search"
 description = "A database of texts and images, queried by meaning, by words, and by conditions on their data."
-marigold_version = "0.9.1"
+marigold_version = "0.9.3"
 models_yaml = ["models.yaml"]
 database = true
 

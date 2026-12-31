@@ -3,7 +3,7 @@
 The files use psql's own form for a value, :'name', so a statement can
 be tried as it is:
 
-    psql "$DATABASE_URL" -v collection=contracts -f sql/collection_read_stats.sql
+    psql "$MARIGOLD_APPLICATION_DATABASE_URL" -v collection=contracts -f sql/collection_read_stats.sql
 
 Every value is sent as text, apart from the statement, and cast there.
 """
@@ -33,7 +33,7 @@ def statement(name: str) -> str:
 def connect():
     """A connection, for `async with await connect() as connection`. What
     is done in it is kept if the block ends without an error."""
-    return psycopg.AsyncConnection.connect(os.environ["DATABASE_URL"], row_factory=dict_row)
+    return psycopg.AsyncConnection.connect(os.environ["MARIGOLD_APPLICATION_DATABASE_URL"], row_factory=dict_row)
 
 
 async def run(connection, name: str, /, **values) -> list[dict]:

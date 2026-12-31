@@ -1,5 +1,5 @@
 # Data for `marigold application evaluate semantic-search`. The files are
-# downloaded when it runs, and are not part of this application.
+# fetched when it runs, and are not part of this application.
 
 [scifact]
 format = "beir"
@@ -7,4 +7,11 @@ url = "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/scifac
 sha256 = "536e14446a0ba56ed1398ab1055f39fe852686ecad24a6306c80c490fa8e0165"
 licence = "claims: CC BY 4.0; abstracts: ODC-By 1.0"
 description = "5,183 abstracts of scientific papers, and 300 claims with the papers that support or refute them"
+notes = """
+SciFact is by the Allen Institute for AI (Wadden et al., "Fact or Fiction: \
+Verifying Scientific Claims", 2020): https://github.com/allenai/scifact#dataset. \
+This file is its retrieval version, from the BEIR benchmark \
+(https://github.com/UKPLab/beir), with corpus.jsonl, queries.jsonl and qrels/. \
+BEIR also has it on Hugging Face, as BeIR/scifact and BeIR/scifact-qrels. \
+The authors' own release has another layout, which format = "beir" does not read."""
 score = ["ndcg@10"]

@@ -138,7 +138,7 @@ def test_conditions_that_make_no_sense(load, data):
 # ---------------------------------------------------------------------------
 
 def test_every_operation_is_tagged_and_tools_only_read(load, monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", "")
+    monkeypatch.setenv("MARIGOLD_APPLICATION_DATABASE_URL", "")
     paths = load("semantic-search").app.openapi()["paths"]
     tags = {
         operation["operationId"]: operation.get("tags")

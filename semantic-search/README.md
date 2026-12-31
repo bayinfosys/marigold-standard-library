@@ -227,5 +227,5 @@ Items are in the application's own Postgres database. Each SQL statement
 is a file in `sql/`, and runs in `psql`:
 
 ```sh
-psql "$DATABASE_URL" -v collection=contracts -v commonest=10 -f sql/fields_read.sql
+psql "$MARIGOLD_APPLICATION_DATABASE_URL" -v collection=contracts -v commonest=10 -f sql/fields_read.sql
 ```

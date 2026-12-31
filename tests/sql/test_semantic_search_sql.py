@@ -34,7 +34,7 @@ def start(load, platform, monkeypatch):
         connection.execute("CREATE EXTENSION IF NOT EXISTS vector")
         connection.execute("DROP TABLE IF EXISTS items, collections")
 
-    monkeypatch.setenv("DATABASE_URL", DATABASE)
+    monkeypatch.setenv("MARIGOLD_APPLICATION_DATABASE_URL", DATABASE)
     main = load("semantic-search")
     embed = load("semantic-search", "embed")
     monkeypatch.setattr(embed, "POLL_INTERVAL", 0.01)
