@@ -1,0 +1,15 @@
+[application]
+name = "fetch"
+description = "Files from the internet, for other applications: one request, several addresses, checked against a sha256."
+marigold_version = "0.9.1"
+models_yaml = []
+
+# For programs. An agent that can ask for any address can also send out
+# what it has read, so there are no tools.
+[application.endpoint]
+port = 8080
+tools = []
+
+[execution]
+image = "ghcr.io/bayinfosys/marigold-executor-python-api"
+command = ["uvicorn", "main:app"]

@@ -16,6 +16,7 @@ operations to agents at `/mcp`.
 
 | Application | Does |
 |---|---|
+| [fetch](fetch/README.md) | gets files from the internet for other applications |
 | [models](models/README.md) | lists the host's models, describes them, sends them work and returns the results |
 | [semantic-search](semantic-search/README.md) | a database of texts and images, queried by meaning, words and data |
 
