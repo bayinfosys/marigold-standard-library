@@ -10,6 +10,10 @@ import re
 import sys
 import time
 
+from pathlib import Path
+
+from marigold.evals.fetch import ask
+from marigold.evals.loaders import LOADERS, load_beir
 from marigold.evals.scoring import find_score
 
 # Items sent in one request; the application takes up to 1000.
@@ -17,6 +21,32 @@ BATCH = 500
 
 # Seconds without one more embedding, after which the model is given up.
 PATIENCE = 1800
+
+
+def load_beir_files(dataset, application):
+    """Load a BEIR dataset published as separate files.
+
+    url is the address of corpus.jsonl, at a fixed version. The runner has
+    downloaded and verified it. queries.jsonl and qrels/<split>.tsv are
+    downloaded from beside it on first use, to <sha256>.files/.
+    """
+    corpus = Path(dataset["path"])
+    folder = corpus.with_name(f"{corpus.name}.files")
+
+    for name in ("queries.jsonl", f"qrels/{dataset['split'] or 'test'}.tsv"):
+        if not (folder / name).exists():
+            ask(application.client, dataset["url"].removesuffix("corpus.jsonl") + name, None, folder / name)
+
+    if not (folder / "corpus.jsonl").exists():
+        (folder / "corpus.jsonl").symlink_to(Path("..", corpus.name))
+
+    return load_beir({**dataset, "path": str(folder)})
+
+
+def load(dataset, application):
+    if dataset["format"] == "beir-files":
+        return load_beir_files(dataset, application)
+    return LOADERS[dataset["format"]](dataset)
 
 
 def words(text: str) -> str:

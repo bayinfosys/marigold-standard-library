@@ -194,7 +194,7 @@ marigold application evaluate semantic-search
 ```
 
 Runs every text model on every dataset. Files are downloaded on first
-use.
+use, by the `fetch` application, which must be running.
 
 | Dataset | Documents | Queries |
 |---|---|---|
@@ -202,6 +202,9 @@ use.
 | `nfcorpus` | 3,600 texts on nutrition and health | 323 questions |
 | `scidocs` | 25,000 scientific papers | 1,000 paper titles |
 | `fiqa` | 57,000 answers on finance | 648 questions |
+
+`scifact` is one archive. The others are separate files on Hugging Face,
+at a fixed commit: `format = "beir-files"` in `evals/data.toml`.
 
 To run one dataset or model:
 

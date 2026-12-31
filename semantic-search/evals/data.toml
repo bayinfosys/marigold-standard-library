@@ -1,5 +1,11 @@
 # Data for `marigold application evaluate semantic-search`. The files are
 # fetched when it runs, and are not part of this application.
+#
+# format = "beir"         one archive with corpus.jsonl, queries.jsonl, qrels/
+# format = "beir-files"   the same files, published separately. url and sha256
+#                         are of corpus.jsonl; evaluate.py fetches the others
+#                         from beside it. The url names a commit, which fixes
+#                         the content of all of them.
 
 [scifact]
 format = "beir"
@@ -17,25 +23,25 @@ The authors' own release has another layout, which format = "beir" does not read
 score = ["ndcg@10"]
 
 [nfcorpus]
-format = "beir"
-url = "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/nfcorpus.zip"
-sha256 = "efe5be03f8c5b86a5870102d0599d227c8c6e2484328e68c6522560385671b0b"
-description = "About 3,600 documents on nutrition and health, and 323 questions. 2 MB"
-notes = "From the BEIR benchmark: https://github.com/beir-cellar/beir. Check the licence of the source before publishing its texts."
+format = "beir-files"
+url = "https://huggingface.co/datasets/mteb/nfcorpus/resolve/63943d74c8829b8f35e5bf94dd61768194689f6e/corpus.jsonl"
+sha256 = "ee3db77bc2183e66b9c114e6eca4adf44de381705b1f8c94de8efdd232f0c4ff"
+description = "About 3,600 documents on nutrition and health, and 323 questions. 6 MB"
+notes = "From the BEIR benchmark (https://huggingface.co/datasets/BeIR/beir), in the copy of the MTEB benchmark: https://huggingface.co/datasets/mteb/nfcorpus. Check the licence of the source before publishing its texts."
 score = ["ndcg@10"]
 
 [scidocs]
-format = "beir"
-url = "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/scidocs.zip"
-sha256 = "96640201687767c9b1fcc5af7a80b90fb325b37fa25329c2586c25edcfa17ef1"
-description = "About 25,000 scientific papers, and 1,000 paper titles with the papers related to them. 142 MB"
-notes = "From the BEIR benchmark: https://github.com/beir-cellar/beir. Check the licence of the source before publishing its texts."
+format = "beir-files"
+url = "https://huggingface.co/datasets/mteb/scidocs/resolve/c06fac658a5f0a6fb9188e88342fa23b7a08eb6b/corpus.jsonl"
+sha256 = "5b62d7cd2378a1a53ac1363fcaad4c8332a1d3c014ad1f037e4358acf0d2c3e2"
+description = "About 25,000 scientific papers, and 1,000 paper titles with the papers related to them. 36 MB"
+notes = "From the BEIR benchmark (https://huggingface.co/datasets/BeIR/beir), in the copy of the MTEB benchmark: https://huggingface.co/datasets/mteb/scidocs. Check the licence of the source before publishing its texts."
 score = ["ndcg@10"]
 
 [fiqa]
-format = "beir"
-url = "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/fiqa.zip"
-sha256 = "32c7df99ed21252fdfb2cf3f5673502a8d245ee0c44c4a133570d92ce2b3ad02"
-description = "About 57,000 answers on finance, and 648 questions. 18 MB"
-notes = "From the BEIR benchmark: https://github.com/beir-cellar/beir. Check the licence of the source before publishing its texts."
+format = "beir-files"
+url = "https://huggingface.co/datasets/mteb/fiqa/resolve/6a02f21cbf6c7a9fd46cb9b72b3c3cd9767f42e2/corpus.jsonl"
+sha256 = "a5e31bffdcbab9dbe0ff849faa170a6e71b60587ff3a99a4272584183e64d729"
+description = "About 57,000 answers on finance, and 648 questions. 48 MB"
+notes = "From the BEIR benchmark (https://huggingface.co/datasets/BeIR/beir), in the copy of the MTEB benchmark: https://huggingface.co/datasets/mteb/fiqa. Check the licence of the source before publishing its texts."
 score = ["ndcg@10"]

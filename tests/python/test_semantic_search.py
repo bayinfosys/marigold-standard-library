@@ -430,3 +430,13 @@ def test_the_web_page(client):
     answer = client.get("/")
     assert answer.headers["content-type"].startswith("text/html")
     assert "default-src 'none'" in answer.headers["content-security-policy"]
+
+
+def test_every_evals_dataset_in_separate_files_names_a_commit():
+    """The commit fixes queries.jsonl and qrels/, which have no sha256."""
+    datasets = tomllib.loads((ROOT / "semantic-search" / "evals" / "data.toml").read_text())
+    urls = [d["url"] for d in datasets.values() if d["format"] == "beir-files"]
+
+    assert urls
+    for url in urls:
+        assert re.fullmatch(r"https://huggingface\.co/datasets/[\w.-]+/[\w.-]+/resolve/[0-9a-f]{40}/corpus\.jsonl", url)
