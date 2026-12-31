@@ -89,7 +89,13 @@ All but `name` and `language` can be updated:
 | Model | For | Reads |
 |---|---|---|
 | `sentence-transformers/all-minilm-l6-v2` | English; small and fast | about 1000 characters |
+| `baai/bge-base-en-v1.5` | English; between the other two in size | 512 tokens |
 | `baai/bge-m3` | over 100 languages, and long texts; needs a GPU to be quick | about 30,000 characters |
+| `qwen/qwen3-embedding-0.6b` | many languages, and long texts; needs a GPU to be quick | 32,000 tokens |
+
+The authors of `bge-base-en-v1.5` and `qwen3-embedding-0.6b` recommend an
+instruction before each query. Queries are embedded without one, which
+lowers the results of these two models.
 
 A model ignores the end of a text that is too long for it. Set
 `max_characters` to suit the model. Any other `text-embedding` model on
@@ -187,9 +193,24 @@ correctly when written `2021-06-30`.
 marigold application evaluate semantic-search
 ```
 
-This compares the text models on SciFact, 300 scientific claims to match
-with 5,183 abstracts, and downloads it the first time (3 MB). Each claim
-is searched for in four ways:
+Runs every text model on every dataset. Files are downloaded on first
+use.
+
+| Dataset | Documents | Queries |
+|---|---|---|
+| `scifact` | 5,183 abstracts of scientific papers | 300 claims |
+| `nfcorpus` | 3,600 texts on nutrition and health | 323 questions |
+| `scidocs` | 25,000 scientific papers | 1,000 paper titles |
+| `fiqa` | 57,000 answers on finance | 648 questions |
+
+To run one dataset or model:
+
+```sh
+marigold application evaluate semantic-search --dataset nfcorpus
+marigold application evaluate semantic-search --alias model=baai/bge-base-en-v1.5
+```
+
+Each query is searched for in four ways:
 
 | Column | Searches by |
 |---|---|
@@ -202,7 +223,7 @@ The score is nDCG over the first 10 results: 1 when the right items come
 first. The last two columns do not use the model, and are the same in
 every row.
 
-Your own documents say more about your use than SciFact does. Write
+Your own documents say more about your use than these datasets do. Write
 them in the BEIR layout and name the folder in a `data.toml`:
 
 ```toml

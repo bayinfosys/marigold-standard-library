@@ -15,3 +15,27 @@ This file is its retrieval version, from the BEIR benchmark \
 BEIR also has it on Hugging Face, as BeIR/scifact and BeIR/scifact-qrels. \
 The authors' own release has another layout, which format = "beir" does not read."""
 score = ["ndcg@10"]
+
+[nfcorpus]
+format = "beir"
+url = "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/nfcorpus.zip"
+sha256 = "efe5be03f8c5b86a5870102d0599d227c8c6e2484328e68c6522560385671b0b"
+description = "About 3,600 documents on nutrition and health, and 323 questions. 2 MB"
+notes = "From the BEIR benchmark: https://github.com/beir-cellar/beir. Check the licence of the source before publishing its texts."
+score = ["ndcg@10"]
+
+[scidocs]
+format = "beir"
+url = "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/scidocs.zip"
+sha256 = "96640201687767c9b1fcc5af7a80b90fb325b37fa25329c2586c25edcfa17ef1"
+description = "About 25,000 scientific papers, and 1,000 paper titles with the papers related to them. 142 MB"
+notes = "From the BEIR benchmark: https://github.com/beir-cellar/beir. Check the licence of the source before publishing its texts."
+score = ["ndcg@10"]
+
+[fiqa]
+format = "beir"
+url = "https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/fiqa.zip"
+sha256 = "32c7df99ed21252fdfb2cf3f5673502a8d245ee0c44c4a133570d92ce2b3ad02"
+description = "About 57,000 answers on finance, and 648 questions. 18 MB"
+notes = "From the BEIR benchmark: https://github.com/beir-cellar/beir. Check the licence of the source before publishing its texts."
+score = ["ndcg@10"]

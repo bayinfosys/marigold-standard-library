@@ -9,10 +9,22 @@ models:
     type: text-embedding
     description: English, small and fast. The model a collection uses unless it names another.
 
+  # The authors of this model and of Qwen3-Embedding recommend an
+  # instruction before each query. Queries are embedded without one.
+  - <<: *huggingface
+    name: baai/bge-base-en-v1.5
+    type: text-embedding
+    description: English, about 5 times the size of the first. Reads 512 tokens.
+
   - <<: *huggingface
     name: baai/bge-m3
     type: text-embedding
     description: Over 100 languages and long texts, at about 25 times the size.
+
+  - <<: *huggingface
+    name: qwen/qwen3-embedding-0.6b
+    type: text-embedding
+    description: Many languages and long texts, at about the size of bge-m3.
 
   # Images. A collection names it as its image_model. It puts images and
   # texts in one vector space, so that a text can find an image: one set
