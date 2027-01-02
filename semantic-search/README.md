@@ -193,8 +193,16 @@ correctly when written `2021-06-30`.
 marigold application evaluate semantic-search
 ```
 
-Runs every text model on every dataset. Files are downloaded on first
-use, by the `fetch` application, which must be running.
+Evaluates every text model on every dataset. The first evaluation sends
+the texts to the models and exits. Evaluate again to collect the results:
+
+```sh
+marigold status queues                          # work that remains
+marigold application evaluate semantic-search   # scores what is complete
+```
+
+Files are downloaded on first use by the `fetch` application, which must
+be running. `semantic-search` does not have to be running.
 
 | Dataset | Documents | Queries |
 |---|---|---|
@@ -213,18 +221,9 @@ marigold application evaluate semantic-search --dataset nfcorpus
 marigold application evaluate semantic-search --alias model=baai/bge-base-en-v1.5
 ```
 
-Each query is searched for in four ways:
-
-| Column | Searches by |
-|---|---|
-| `meaning+bm25` | `text`, and any of its words as `keywords` ranked by BM25 |
-| `meaning` | `text` |
-| `bm25` | any of its words, ranked by BM25 |
-| `postgres` | any of its words, ranked by Postgres |
-
-The score is nDCG over the first 10 results: 1 when the right items come
-first. The last two columns do not use the model, and are the same in
-every row.
+The documents are ranked for each query by the cosine similarity of their
+embeddings. The score is nDCG over the first 10: 1 when the right items
+come first.
 
 Your own documents say more about your use than these datasets do. Write
 them in the BEIR layout and name the folder in a `data.toml`:
@@ -241,9 +240,8 @@ marigold application evaluate semantic-search --add-data data.toml --dataset min
 marigold application evaluate semantic-search --alias model=acme/another-model
 ```
 
-The documents go in a collection called `evals-...`, which is deleted at
-the end. [Evals](https://marigold.run/docs/evals.html) describes the
-layout and the results.
+[Evals](https://marigold.run/docs/evals.html) describes the layout and the
+results.
 
 ## Storage
 
