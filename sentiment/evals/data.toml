@@ -1,0 +1,10 @@
+# Datasets for `marigold application evaluate sentiment`.
+
+[sst-2]
+format = "sst-2"
+url = "https://dl.fbaipublicfiles.com/glue/data/SST-2.zip"
+sha256 = "d67e16fb55739c1b32cdce9877596db1c127dc322d93c082281f64057c16deaa"
+split = "dev"
+description = "Sentences from film reviews, negative or positive. 7 MB"
+notes = "Stanford Sentiment Treebank (Socher et al., 2013), as distributed with the GLUE benchmark. The test split has no labels. Check the licence before publishing its texts."
+score = ["exact"]

@@ -1,0 +1,19 @@
+[application]
+name = "sentiment"
+description = "The sentiment of a text: negative, neutral or positive."
+marigold_version = "0.9.4"
+models_yaml = ["models.yaml"]
+
+[application.endpoint]
+port = 8080
+
+[execution]
+image = "ghcr.io/bayinfosys/marigold-executor-python-api"
+command = ["uvicorn", "main:app"]
+
+# The model of a request that names none. main.py has the same value.
+[aliases]
+model = "cardiffnlp/twitter-roberta-base-sentiment-latest"
+
+[evals.aliases]
+model = ["text-eval", "instruct"]

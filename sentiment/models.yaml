@@ -1,0 +1,35 @@
+_templates:
+  huggingface: &huggingface
+    provider: huggingface
+
+models:
+  # Classifiers. The labels of a text-eval model must be negative, neutral
+  # and positive, or two of them, in any case.
+  - <<: *huggingface
+    name: cardiffnlp/twitter-roberta-base-sentiment-latest
+    type: text-eval
+    input: text
+    output: scores
+    description: RoBERTa, trained on tweets. Three labels.
+
+  - <<: *huggingface
+    name: distilbert/distilbert-base-uncased-finetuned-sst-2-english
+    type: text-eval
+    input: text
+    output: scores
+    description: DistilBERT, trained on SST-2. No neutral label.
+
+  # Language models of one family, in three sizes.
+  - <<: *huggingface
+    name: qwen/qwen3-0.6b
+    type: instruct
+
+  - <<: *huggingface
+    name: qwen/qwen3-1.7b
+    type: instruct
+
+  - <<: *huggingface
+    name: qwen/qwen3-8b
+    type: instruct
+    settings:
+      load_in_4bit: true
